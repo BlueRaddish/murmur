@@ -232,7 +232,7 @@ for theme in ("light", "dark"):
     win._show("draft")                                            # ... and the draft's Update prompt chord
     root.update()
     chords += [[win.p_foot.itemcget(i, "text") for i in win.p_foot.find_withtag("update")]]
-    assert len(chords) == 3 + 2 + 3 + 4 + 3 + 4 + 1, chords       # History view + edit, Promptify, Settings, nav, card, draft
+    assert len(chords) == 3 + 2 + 3 + 4 + 4 + 4 + 1, chords       # History view + edit, Promptify, Settings, nav, card, draft
     assert chords[-1] == ["Ctrl", "↵"], chords[-1]
     for chord in chords:
         ctrl, keys = chord[0] == "Ctrl", [c for c in chord if c != "Ctrl"]

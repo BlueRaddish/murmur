@@ -7,7 +7,7 @@ vocab.txt, which is fed to Whisper as a prompt so it prefers those spellings.
 Modes
   hold        hold Ctrl+Win, speak, release -> typed.
   persistent  double-tap Ctrl+Win -> keeps recording until Ctrl+Win is pressed again.
-  triple-tap  three fast taps -> opens the murmur window instead of recording.
+  triple-tap  opens the window, or toggles the optional voice assistant when enabled.
   trigger key (opt-in) any single key - a wired headset's button, a media key, F13 - bound
               in Settings by pressing it. A single tap still does the key's own job (a
               headset's Play/Pause keeps playing and pausing); double-tap starts or stops a
@@ -117,6 +117,8 @@ DEFAULTS = {"model": "base.en", "device": "cpu", "language": None, "mic": None, 
             # the Obsidian bridge: a vault path (None = off), folders kept out of its index, and
             # whether the with-vault disclosure has been acknowledged
             "vault_path": None, "vault_exclude": [], "vault_ack": False}
+from plugins import DEFAULTS as PLUGIN_DEFAULTS
+DEFAULTS.update(PLUGIN_DEFAULTS)
 
 
 def since_launch() -> str:
@@ -410,6 +412,16 @@ class Recorder:
                 self.dropped = n
 
     def start(self) -> None:
+        from plugins import CaptureLease
+        self._lease = CaptureLease().acquire()
+        try:
+            self._start_stream()
+        except Exception:
+            self._lease.release()
+            self._lease = None
+            raise
+
+    def _start_stream(self) -> None:
         with self._lock:
             self._chunks = []
             self.total = self.dropped = 0
@@ -440,8 +452,16 @@ class Recorder:
         """The take's remaining audio and the sample index it starts at. Both are read under one
         lock: a streaming pass still in flight may release more audio immediately afterwards, and
         a base taken separately from the audio would slice the tail at the wrong place."""
-        self._stream.stop()
-        self._stream.close()
+        try:
+            self._stream.stop()
+        finally:
+            try:
+                self._stream.close()
+            finally:
+                lease = getattr(self, "_lease", None)
+                if lease is not None:
+                    lease.release()
+                    self._lease = None
         self.level = 0.0
         self.recent = np.zeros_like(self.recent)
         with self._lock:
@@ -510,6 +530,8 @@ class Take:
 
     def __init__(self):
         self.active = True
+        self.voice_epoch = 0
+        self.delivery = None             # a transcript-only assistant sink is captured per take
         self.parts: list = []
         self.committed = 0
         self.base = 0                     # first sample the audio handed to handle() carries
@@ -541,6 +563,8 @@ class Murmur:
         self.on_state = on_state or (lambda s: None)
         self.on_text = on_text or (lambda t: None)   # history hook
         self.on_open = lambda: None       # triple-tap: run_app points this at the window
+        self.plugins = None
+        self.voice_epoch = 0             # pending dictations cannot land after entering voice mode
         self.state = "idle"
         self.held: set = set()
         self.recording = False
@@ -552,12 +576,16 @@ class Murmur:
         self.trig_held = False            # the current press became a hold (a take is recording)
         self.later = lambda s, fn, *a: threading.Timer(s, fn, args=a).start()   # tests swap this
         self.last_chord_release = 0.0
+        self.chord_started = 0.0
+        self.chord_gen = 0
+        self.chord_stop_take = None       # enabled persistent stop waits for a possible third tap
         self.taps = 0                     # length of the current fast-tap run
         self.lock = threading.Lock()      # one transcription at a time
         self.ctl = threading.Lock()       # start/stop/toggle come from listener, tray and filter threads
         self.pending = 0                  # transcriptions queued or running
         self.listener = None
         self.take = None                  # the Take being recorded (streaming state)
+        self._preparing = None            # async Hub admission; no microphone until its target is frozen
         self.capture = None               # callback(vk): the next key pressed is reported here, once
 
     def _memory_checkpoint(self, stage: str) -> None:
@@ -596,35 +624,100 @@ class Murmur:
             log(f"  vad warm-up skipped: {e}")
 
     # --- recording control --------------------------------------------------
-    def start(self, persistent: bool) -> None:
+    def _voice_active(self) -> bool:
+        plugins = getattr(self, "plugins", None)
+        return plugins is not None and plugins.active
+
+    def _cancel_chord_stop_locked(self) -> None:
+        self.chord_gen = getattr(self, "chord_gen", 0) + 1
+        self.chord_stop_take = None
+
+    def start(self, persistent: bool, delivery=None, delivery_factory=None) -> None:
         with self.ctl:
+            plugins = getattr(self, "plugins", None)
+            local_input = plugins is not None and getattr(plugins, "local_input", False)
+            if self._voice_active() and not local_input:
+                return
             if self.recording:
                 if persistent and not self.persistent:  # double-tap while holding: upgrade in place
                     self.persistent = True
                     log("[persistent]")
                     self._set("persistent")
                 return
-            try:
-                self.recorder.start()
-            except Exception as e:  # mic unplugged, device busy: stay idle, keep the listener alive
-                log(f"mic error: {e}")
+            preparing = getattr(self, "_preparing", None)
+            if preparing is not None:
+                preparing["persistent"] |= persistent
+                self.persistent = preparing["persistent"]
                 return
-            self.recording = True
-            self.persistent = persistent
-            self.take = Take()
-            try:
-                if not self.cfg.get("streaming", True):
-                    raise RuntimeError("streaming off")   # whole take at release, like v0.5
-                threading.Thread(target=self._stream_loop, args=(self.take,), daemon=True).start()
-            except RuntimeError:
-                self.take.done.set()   # no streaming for this take; handle() must not wait forever
-            log("[persistent]" if persistent else "[rec]")
-            self._set("persistent" if persistent else "recording")
+            self._cancel_chord_stop_locked()
+            factory = delivery_factory or (getattr(plugins, "prepare_command", None) if local_input and delivery is None else None)
+            if factory is not None:
+                request = {"persistent": persistent, "epoch": getattr(self, "voice_epoch", 0), "cancelled": threading.Event()}
+                self._preparing = request
+                self.persistent = persistent
+                self._set("busy")
+                # The factory only queues work. No network operation runs on a hotkey/UI thread.
+                try:
+                    factory(lambda sink, error=None: self._prepared_start(request, sink, error), request["cancelled"])
+                except Exception as e:
+                    self._cancel_preparing_locked()
+                    log(f"command preparation error: {e}")
+                return
+            self._record_locked(persistent, delivery or (plugins.send_command if local_input else None))
 
-    def stop(self) -> None:
+    def _prepared_start(self, request, delivery, error=None) -> None:
         with self.ctl:
+            if (getattr(self, "_preparing", None) is not request or request["cancelled"].is_set()
+                    or request["epoch"] != getattr(self, "voice_epoch", 0)):
+                return
+            self._preparing = None
+            if error or not callable(delivery) or self._voice_active() and not getattr(self.plugins, "local_input", False):
+                self.persistent = False
+                self._set("busy" if self.pending else "idle")
+                return
+            self._record_locked(request["persistent"], delivery)
+
+    def _cancel_preparing_locked(self) -> None:
+        request, self._preparing = getattr(self, "_preparing", None), None
+        if request is not None:
+            request["cancelled"].set()
+            self.persistent = False
+            self._set("busy" if self.pending else "idle")
+
+    def _record_locked(self, persistent, delivery) -> None:
+        try:
+            self.recorder.start()
+        except Exception as e:  # mic unplugged, device busy: stay idle, keep the listener alive
+            self.persistent = False
+            self._set("busy" if self.pending else "idle")
+            log(f"mic error: {e}")
+            return
+        self.recording = True
+        self.persistent = persistent
+        self.take = Take()
+        self.take.voice_epoch = getattr(self, "voice_epoch", 0)
+        self.take.delivery = delivery
+        try:
+            if not self.cfg.get("streaming", True):
+                raise RuntimeError("streaming off")   # whole take at release, like v0.5
+            threading.Thread(target=self._stream_loop, args=(self.take,), daemon=True).start()
+        except RuntimeError:
+            self.take.done.set()   # no streaming for this take; handle() must not wait forever
+        log("[persistent]" if persistent else "[rec]")
+        self._set("persistent" if persistent else "recording")
+
+    def stop(self, chord_stop=None) -> None:
+        with self.ctl:
+            if chord_stop is None:
+                self._cancel_preparing_locked()
+            if chord_stop is not None:
+                gen, take = chord_stop
+                if (gen != getattr(self, "chord_gen", 0) or self.take is not take
+                        or getattr(self, "chord_stop_take", None) is not take):
+                    return
             if not self.recording:
                 return
+            self._cancel_chord_stop_locked()
             self.recording = self.persistent = False
             audio, base = self.recorder.stop()
             self.pending += 1
@@ -636,7 +729,7 @@ class Murmur:
 
     def toggle(self) -> None:
         """Tray menu: one click starts persistent, the next stops."""
-        if self.recording:
+        if self.recording or getattr(self, "_preparing", None):
             self.stop()
         else:
             self.start(persistent=True)
@@ -645,36 +738,81 @@ class Murmur:
         """Stop without transcribing - the fraction-of-a-second take a triple-tap's second
         press started."""
         with self.ctl:
+            self._cancel_preparing_locked()
             if not self.recording:
                 return
-            self.recording = self.persistent = False
-            self.recorder.stop()
-            take, self.take = self.take, None
-            take.active = False
-            log("[discard]")
-            self._set("idle")
+            self._discard_locked()
+
+    def _discard_locked(self) -> None:
+        """Caller owns ctl; shared by gesture cancellation and plugin mic handoff."""
+        self._cancel_chord_stop_locked()
+        self.recording = self.persistent = False
+        self.recorder.stop()
+        take, self.take = self.take, None
+        take.active = False
+        log("[discard]")
+        self._set("idle")
+
+    def triple_tap(self) -> None:
+        plugins = getattr(self, "plugins", None)
+        if plugins is not None and self.cfg.get("voice_enabled", False):
+            plugins.toggle()
+        else:
+            self.discard()
+            self.on_open()
 
     # --- hotkey -------------------------------------------------------------
     def _chord_down(self) -> bool:
         return bool(self.held & CTRL_KEYS) and bool(self.held & CMD_KEYS)
 
     def chord_pressed(self, now: float) -> None:
+        self.chord_started = now
         run = now - self.last_chord_release < DOUBLE_TAP_S
+        if self.cfg.get("voice_enabled", False):
+            run = run and self.taps > 0
+            with self.ctl:
+                self.chord_gen = getattr(self, "chord_gen", 0) + 1
         self.taps = self.taps + 1 if run else 1
-        if self.taps == 3:                  # triple-tap: the window, not a take
+        if self.taps == 3:
             self.taps = 0
-            self.discard()
-            self.on_open()
+            with self.ctl:
+                self._cancel_chord_stop_locked()
+            self.triple_tap()
             return
         if self.persistent:                 # press while persistent = stop
+            if getattr(self, "_preparing", None):
+                self.stop()
+                return
+            if self.cfg.get("voice_enabled", False):
+                with self.ctl:
+                    if self.recording and self.persistent:
+                        self.chord_stop_take = self.take
+                return
             self.stop()
             return
         self.start(persistent=run)
 
     def chord_released(self, now: float) -> None:
         self.last_chord_release = now
+        if self.cfg.get("voice_enabled", False):
+            if now - self.chord_started >= HOLD_S:
+                self.taps = 0             # a real dictation hold is not a tap in a triple run
+            elif not self.persistent:
+                self.discard()            # a quick first tap must not queue a Whisper paste
+                return
+        with self.ctl:
+            take = getattr(self, "chord_stop_take", None)
+            gen = getattr(self, "chord_gen", 0)
+        if take is not None:
+            # Waiting through the tap window keeps a persistent take from pasting
+            # before a third tap can hand its microphone to the voice assistant.
+            self.later(DOUBLE_TAP_S, self._chord_stop_resolve, gen, take)
+            return
         if not self.persistent:
             self.stop()
+
+    def _chord_stop_resolve(self, gen, take) -> None:
+        self.stop(chord_stop=(gen, take))
 
     def on_press(self, key) -> None:
         self.held.add(key)
@@ -748,10 +886,12 @@ class Murmur:
             return
         n, self.trig_taps = self.trig_taps, 0
         if n >= 3:
-            self.on_open()
+            self.triple_tap()
+        elif self._voice_active() and not getattr(self.plugins, "local_input", False):
+            return
         elif n == 2:
-            self.stop() if self.recording else self.start(persistent=True)
-        elif self.recording:
+            self.stop() if self.recording or getattr(self, "_preparing", None) else self.start(persistent=True)
+        elif self.recording or getattr(self, "_preparing", None):
             self.stop()                          # a tap while a take runs ends it
         else:
             self.send_key(vk)
@@ -885,7 +1025,9 @@ class Murmur:
             # would otherwise move the pointer 20 ms and re-decode the same audio at once, appending
             # the junk every pass): nothing safe to commit, wait for more audio
             take.stalled = n
-        self.recorder.release(take.committed)   # this pass is the only writer of `committed`
+        with self.ctl:
+            if take.voice_epoch == getattr(self, "voice_epoch", 0):
+                self.recorder.release(take.committed)   # never trim a new dictation after voice handoff
         return n
 
     def handle(self, audio: np.ndarray, take: "Take" = None) -> None:
@@ -897,6 +1039,8 @@ class Murmur:
         waited = time.time() - t0
         with self.lock:  # one transcription at a time
             try:
+                if take.voice_epoch != getattr(self, "voice_epoch", 0):
+                    return
                 tail = self.transcribe(audio[take.committed - take.base:], " ".join(take.parts))
                 text = clean(" ".join(p for p in take.parts + [tail] if p))
                 if not text:
@@ -905,17 +1049,25 @@ class Murmur:
                     return
                 shown = f"{len(text.split())} words" if FROZEN else text   # murmur.log keeps counts, not text
                 log(f"  {shown}  [{time.time() - t0:.1f}s, of which {waited:.1f}s waiting for the pass in flight]")
-                self.typist.type(text)
-                try:
-                    self.on_text(text)        # bookkeeping: never allowed to cost the paste
-                except Exception as e:
-                    log(f"  history: {e}")
+                with self.ctl:
+                    if take.voice_epoch != getattr(self, "voice_epoch", 0):
+                        return
+                    delivery = getattr(take, "delivery", None)
+                    if delivery is not None:
+                        delivery(text)       # assistant input never reaches clipboard or window.receive
+                    else:
+                        self.typist.type(text)
+                        try:
+                            self.on_text(text)    # bookkeeping: never allowed to cost the paste
+                        except Exception as e:
+                            log(f"  history: {e}")
             except Exception as e:
                 log(f"  error: {e}")
             finally:
                 with self.ctl:
                     self.pending -= 1
-                    if not self.recording and self.pending == 0:
+                    if not self.recording and self.pending == 0 and (not self._voice_active() or
+                            getattr(getattr(self, "plugins", None), "local_input", False)):
                         self._set("idle")
 
     def run(self) -> None:
@@ -963,6 +1115,7 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
     from window import AppWindow, History
     import promptify
     import vault
+    from plugins import PluginManager
     promptify.log = log               # engine diagnostics (never its text) into murmur.log
     vault.log = log
 
@@ -972,24 +1125,34 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
     install_crash_log(root)           # Tk swallows callback errors into a stderr this build lacks
     root.tk.call("tk", "scaling", scale * 96 / 72)
     holder = {"app": None}
+    plugin_changed = threading.Event()
+    plugins = PluginManager(cfg, APPDIR, get_app=lambda: holder["app"], on_status=plugin_changed.set)
     history = History(APPDIR / "history.jsonl", cfg["retention_days"])
-    overlay = Overlay(lambda: holder["app"].recorder.samples() if holder["app"] else None, scale)
+    overlay = Overlay(lambda: plugins.samples() if plugins.active else
+                      (holder["app"].recorder.samples() if holder["app"] else None), scale)
     overlay.configure(cfg)
     # the vault index refreshes itself on a daemon thread, well after startup is done
     root.after(60000, lambda: vault.refresh_if_stale(cfg, APPDIR))
 
     def on_save(c: dict) -> None:
         save_config(cfg_path, c)
+        plugins.sync_config()
         overlay.configure(c)
         # a colour change in Settings must reach the tray now, not at the next state change
-        icon.icon = make_icon(holder["app"].state if holder["app"] else "loading", c)
+        if plugins.active and not plugins.local_input:
+            plugin_changed.set()
+        else:
+            icon.icon = make_icon(holder["app"].state if holder["app"] else "loading", c)
 
     win = AppWindow(root, history, cfg, on_save, scale, get_app=lambda: holder["app"],
                     links={"vocab": lambda: os.startfile(find_vocab()), "folder": lambda: os.startfile(APPDIR)},
-                    icon=RES / "murmur.ico")
+                    icon=RES / "murmur.ico", plugins=plugins)
     icon = pystray.Icon("murmur", make_icon("loading", cfg), "murmur: " + LABELS["loading"])
 
     def on_state(state: str) -> None:
+        if plugins.active and not plugins.local_input:
+            plugin_changed.set()
+            return
         icon.icon = make_icon(state, cfg)
         icon.title = "murmur: " + LABELS[state]
         overlay.post(state)
@@ -1008,6 +1171,7 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
     def quit_all(icon_=None, item=None) -> None:
         if holder["app"]:
             holder["app"].quit()
+        plugins.close()
         icon.visible = False   # stop() is a no-op until the tray thread is ready; hide regardless
         icon.stop()
         root.after(0, root.destroy)
@@ -1018,6 +1182,8 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
     icon.menu = pystray.Menu(
         pystray.MenuItem("Open murmur", open_window, default=True),
         pystray.MenuItem("Start/stop recording", lambda i, it: holder["app"] and holder["app"].toggle()),
+        pystray.MenuItem(lambda it: "Stop voice assistant" if plugins.active else "Start voice assistant",
+                        lambda i, it: plugins.toggle(), enabled=lambda it: bool(cfg.get("voice_enabled"))),
         pystray.MenuItem("Edit vocab.txt", lambda i, it: os.startfile(find_vocab())),
         pystray.MenuItem("Open config/log folder", lambda i, it: os.startfile(APPDIR)),
         pystray.Menu.SEPARATOR,
@@ -1035,13 +1201,30 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
         holder["app"].on_state = on_state
         holder["app"].on_text = on_text
         holder["app"].on_open = open_window
+        holder["app"].plugins = plugins
         holder["app"].run()
+        if cfg.get("voice_enabled") and cfg.get("voice_autostart"):
+            plugins.toggle()
         # build the window now, hidden, so the first triple-tap costs a deiconify (measured
         # 1.4 s for the build on this laptop)
         root.after(1500, lambda: (win.prebuild(), log(f"window prebuilt  {since_launch()}")))
 
     def tick() -> None:
         try:
+            if plugin_changed.is_set():
+                plugin_changed.clear()
+                status = plugins.status
+                if status["active"]:
+                    display = (holder["app"].state if plugins.local_input and holder["app"] else
+                               "persistent" if status["state"] == "listening" else "busy")
+                    icon.icon = make_icon(display, cfg)
+                    icon.title = "murmur voice: " + status["state"]
+                    overlay.post(display)
+                else:
+                    on_state(holder["app"].state if holder["app"] else "loading")
+                    if status["state"] == "error":
+                        icon.title = "murmur voice: needs attention in Plugins"
+                icon.update_menu()
             overlay.tick()
         except Exception as e:   # a draw bug must not stop the timer (the overlay would freeze)
             log(f"overlay: {e}")
@@ -1055,6 +1238,9 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
     try:
         root.mainloop()
     finally:
+        if holder["app"]:
+            holder["app"].quit()
+        plugins.close()
         overlay.close()
 
 

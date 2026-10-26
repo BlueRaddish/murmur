@@ -18,7 +18,7 @@ python -m PyInstaller --noconfirm --clean --noconsole --onedir --name murmur --i
   --collect-all tokenizers --collect-all pystray `
   --collect-submodules huggingface_hub --collect-data huggingface_hub --copy-metadata huggingface_hub `
   --hidden-import pystray._win32 `
-  --runtime-hook stubs/rthook_av.py --exclude-module av `
+  --runtime-hook stubs/rthook_av.py --exclude-module av --exclude-module websocket `
   --exclude-module scipy --exclude-module matplotlib --exclude-module torch --exclude-module tensorflow `
   --exclude-module IPython --exclude-module jedi --exclude-module tornado --exclude-module zmq `
   --exclude-module nbformat --exclude-module jsonschema `

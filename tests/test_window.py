@@ -952,6 +952,7 @@ import connect as C
 calls, logins = [], []
 STATUS = {"claude": ("connected", "Max")}
 C.status = lambda key, home=None, appdir=None: STATUS.get(key, ("none", "Not connected"))
+win._eng_cache.clear()  # the fixture replaces status after the window's initial cache was filled
 C.forget_openrouter = lambda appdir=None: STATUS.pop("openrouter", None)
 
 

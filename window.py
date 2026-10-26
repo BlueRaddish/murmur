@@ -1,7 +1,7 @@
 """The app window: transcript history, Promptify (a dictation -> a prompt, and the engines that
-write it) and settings. Hidden until opened from the tray.
+write it), optional plugins and settings. Hidden until opened from the tray.
 
-One Toplevel, a sidebar and three views. The look is Fluent 2's layer model in achromatic
+One Toplevel, a sidebar and four views. The look is Fluent 2's layer model in achromatic
 neutrals - a grained `base` under the sidebar, the user's pure white `layer` for the content,
 `card` for grouped surfaces and `ctl` for anything raised - with the brand green as the only
 chroma: the primary fill and the focus ring come from OKLCH at the accent's hue, and a danger
@@ -528,6 +528,9 @@ GLYPHS = {
     "sparkle": (("closed", ((8, 2), (9.6, 6.4), (14, 8), (9.6, 9.6), (8, 14), (6.4, 9.6), (2, 8), (6.4, 6.4))),),
     "options": (("line", ((2.5, 5.5), (13.5, 5.5))), ("line", ((2.5, 10.5), (13.5, 10.5))),
                 ("knob", (10, 5.5, 1.75)), ("knob", (6, 10.5, 1.75))),
+    "plugin": (("line", ((5, 2), (5, 5))), ("line", ((11, 2), (11, 5))),
+               ("line", ((3, 5), (13, 5))), ("line", ((4, 5), (4, 9), (8, 12), (12, 9), (12, 5))),
+               ("line", ((8, 12), (8, 14)))),
     "search": (("ellipse", (2.5, 2.5, 11.5, 11.5)), ("line", ((10.3, 10.3), (13.5, 13.5)))),
     "chev": (("line", ((4, 6.5), (8, 10.5), (12, 6.5))),),
     "term": (("line", ((3, 4), (7.5, 8), (3, 12))), ("line", ((8.5, 12.5), (13.5, 12.5)))),
@@ -1167,12 +1170,14 @@ class AppWindow:
     icon: path of an .ico for the title bar (else Tk's feather)."""
 
     def __init__(self, root: tk.Tk, history: History, cfg: dict, on_save, scale: float = 1.0,
-                 get_app=lambda: None, links=None, theme=None, icon=None):
+                 get_app=lambda: None, links=None, theme=None, icon=None, plugins=None):
         self.root = root
         self.get_app = get_app
         self.history = history
         self.cfg = cfg
         self.on_save = on_save
+        self.plugins = plugins
+        self._voice_seen = None
         self.scale = scale
         self.links = links or {}
         self.theme = theme
@@ -1313,7 +1318,7 @@ class AppWindow:
         content.grid_columnconfigure(0, weight=1)
         self.views = {}
         for name, build in (("history", self._build_history), ("promptify", self._build_promptify),
-                            ("settings", self._build_settings)):
+                            ("plugins", self._build_plugins), ("settings", self._build_settings)):
             f = tk.Frame(content, bg=p["layer"])
             f.grid(row=0, column=0, sticky="nsew")
             self.views[name] = f
@@ -1324,12 +1329,13 @@ class AppWindow:
         w.bind("<Control-Return>", lambda e: self.view == "promptify" and self._update())   # Update prompt
         # the views by number (the caps on the nav rows); Settings on the platform's Ctrl+, and
         # close on Ctrl+W (undrawn synonyms of the Settings row and Esc); the filter on Ctrl+F
-        for i, name in enumerate(("history", "promptify", "settings"), 1):
+        for i, name in enumerate(("history", "promptify", "settings", "plugins"), 1):
             w.bind(f"<Control-Key-{i}>", lambda e, n=name: self.go(n))
         w.bind("<Control-comma>", lambda e: self.go("settings"))
         w.bind("<Control-w>", lambda e: self.hide())
         w.bind("<Control-f>", lambda e: self._focus_filter())
         self.go(self.view)
+        self._voice_tick()
 
     def _ttk(self) -> None:
         p, st = self.pal, ttk.Style(self.win)
@@ -1646,7 +1652,7 @@ class AppWindow:
 
     # --- sidebar -----------------------------------------------------------------------------
     def _sidebar(self) -> tk.Canvas:
-        """ONE canvas: grain tiles under everything, the specular band, the lockup, three nav
+        """ONE canvas: grain tiles under everything, the specular band, the lockup, four nav
         rows, the indicator bar, the footer links - every one a canvas item, so the grain shows
         through each transparent PNG corner and hover is an `itemconfigure`. Stacking is
         creation order.
@@ -1702,6 +1708,7 @@ class AppWindow:
         self.nav = {}
         for i, (name, label, glyph) in enumerate((("history", "History", "history"),
                                                   ("promptify", "Promptify", "sparkle"),
+                                                  ("plugins", "Plugins", "plugin"),
                                                   ("settings", "Settings", "options"))):
             y, tag = y0 + i * (h + px(SP[0])), "nav_" + name
             self.nav[name] = row = dict(y=y, glyph=glyph, state="idle")
@@ -1712,7 +1719,8 @@ class AppWindow:
                                          font=F["body"], fill=p["muted"], tags=(tag,))
             row["caps"] = tuple(s.create_text(x + cx + cw // 2, y + h // 2, text=text, font=F["mono9"],
                                               fill=p["muted"], tags=(tag, "cap"))
-                                for cx, cw, text in ((x_d, wd, str(i + 1)), (x_c, wc, "Ctrl")))
+                                for cx, cw, text in ((x_d, wd, str({"plugins": 4, "settings": 3}.get(name, i + 1))),
+                                                    (x_c, wc, "Ctrl")))
             self._nav_img(name, "sel")                   # rendered now, not on the first switch
             s.tag_bind(tag, "<Button-1>", lambda e, n=name: self.go(n))
         # 5. the indicator bar: its own item, so go() can `coords` it; (36 - 16) / 2 = 10 down
@@ -1865,7 +1873,7 @@ class AppWindow:
         Measured: 16-25 ms against 90-160 ms for grid_remove/grid, which re-laid the whole
         subtree out on every switch. The Promptify pane is rebuilt only when what it shows has
         changed (`p_memo`). Covered views are still in Tk's focus ring, so `_tab` keeps Tab
-        inside the shown view. The nav: three `itemconfigure` rows and the bar's `coords` (or
+        inside the shown view. The nav: four `itemconfigure` rows and the bar's `coords` (or
         one `after` that starts its slide) - nothing else is added to a switch."""
         self.view = name
         self._cancel(("blend", name))          # a hover frame due on the row just selected
@@ -2293,6 +2301,137 @@ class AppWindow:
         self._clear_cancel()
         self.refresh()
 
+    # --- plugins view ------------------------------------------------------------------------
+    def _build_plugins(self, f) -> None:
+        """Murmur is an optional input for Hub; Hub owns voice settings and actions."""
+        p, px, pad = self.pal, self.px, self.px(SP[3])
+        f.grid_columnconfigure(0, weight=1)
+        f.grid_rowconfigure(2, weight=1)
+        head = tk.Frame(f, bg=p["layer"], height=px(H_CTL))
+        head.grid(row=0, column=0, sticky="ew", padx=pad, pady=(px(PAD_TOP), px(SP[1])))
+        head.pack_propagate(False)
+        tk.Label(head, text="Plugins", font=self.F["title"], fg=p["ink"], bg=p["layer"],
+                 bd=0, padx=0, pady=0).pack(side="left")
+        self.b_voice = _Btn(self, head, "Start Hub voice", self._voice_toggle, kind="primary")
+        self.b_voice.f.pack(side="right")
+        rule = self.hairline(f, color=p["layer"])
+        rule.grid(row=1, column=0, sticky="ew")
+        box = tk.Frame(f, bg=p["layer"])
+        box.grid(row=2, column=0, sticky="nsew")
+        self.vc, self.vsb, inner = self._scroller(box, rule)
+        body = tk.Frame(inner, bg=p["layer"])
+        body.pack(fill="x", padx=px(SP[0]))
+        g = self._voice_group(body, "RaddishHub input", first=True)
+        self.r_voice = _Row(self, g, "Enable input", "Triple-tap your recording key to start or stop Hub voice")
+        self._toggle(self.r_voice.right, self.cfg.get("voice_enabled", False), key="voice_enabled",
+                     on_change=self._voice_enabled_changed)
+        state = tk.Frame(g, bg=g["bg"])
+        state.pack(fill="x", padx=self.cpad, pady=(0, px(SP[2])))
+        self.voice_status = tk.Label(state, text="Off", font=self.F["body"], fg=p["ink"],
+                                     bg=g["bg"], anchor="w", justify="left", bd=0, padx=0, pady=0)
+        self.voice_status.pack(fill="x")
+        self._wrap(self.voice_status, 0)
+        r = _Row(self, g, "Hub connection", "Connect to the assistant running on this computer")
+        self.b_voice_connect = _Btn(self, r.right, "Connect", self._voice_connect)
+        self.b_voice_connect.f.pack(side="right")
+        r = _Row(self, g, "Voice and models", "Choose local or realtime voice, models, reasoning and API keys in Hub")
+        self.b_voice_settings = _Btn(self, r.right, "Open Hub settings", self._voice_open)
+        self.b_voice_settings.f.pack(side="right")
+        r = _Row(self, g, "Start when murmur opens", "Starts the Hub voice mode you selected when input is enabled")
+        self._toggle(r.right, self.cfg.get("voice_autostart", False), key="voice_autostart",
+                     on_change=lambda: self.voice_saved.configure(text="Saved for the next Murmur launch"))
+        g = self._voice_group(body, "Local command capture")
+        r = _Row(self, g, "Record a command", "Uses local Whisper, then sends the transcript to Hub without typing or pasting")
+        self.b_voice_command = _Btn(self, r.right, "Record command", self._voice_command)
+        self.b_voice_command.f.pack(side="right")
+        self.voice_command_result = self._line(g, "", "meta", pady=(0, px(SP[1])))
+        self.r_voice_retry = _Row(self, g, "Unsent commands", "Saved with Windows user encryption; retry keeps the same command IDs")
+        self.b_voice_retry = _Btn(self, self.r_voice_retry.right, "Retry commands", self._voice_retry)
+        self.b_voice_retry.f.pack(side="right")
+        r = _Row(self, g, "Microphone", "Uses the microphone selected in Settings > Listening")
+        _Btn(self, r.right, "Settings", lambda: self.go("settings")).f.pack(side="right")
+        self._line(body, "When Hub local voice is active, hold or double-tap your recording key to speak commands. "
+                   "When Hub voice is off, recording keeps its usual dictation behavior. Realtime voice uses Hub's microphone; "
+                   "Stop voice releases it. Disabling this input stops Hub voice. Closing or quitting Murmur keeps Hub running independently.", "meta", pady=(px(SP[2]), 0))
+        self.voice_saved = self._line(body, "", "meta", pady=(px(SP[1]), 0))
+        self._voice_seen = None
+
+    def _voice_group(self, parent, title, first=False) -> tk.Frame:
+        """Reuse the settings card without adding it to the settings view's card inventory."""
+        tk.Label(parent, text=title, font=self.F["meta"], fg=self.pal["muted"], bg=self.pal["layer"],
+                 bd=0, padx=0, pady=0).pack(anchor="w", padx=self.px(SP[2]),
+                                         pady=(0 if first else self.px(SP[4]), self.px(SP[1])))
+        card = self._card(parent)
+        card.pack(fill="x")
+        body = tk.Frame(card.body, bg=card.body["bg"])
+        body.pack(fill="x", pady=self.px(SP[0]))
+        return body
+
+    def _voice_state(self) -> dict:
+        return self.plugins.status if self.plugins is not None else {"state": "off", "active": False,
+                "connected": False, "message": "Hub input is unavailable"}
+
+    def _voice_tick(self) -> None:
+        self._cancel("voice")
+        if not (self.win and self.win.winfo_exists()):
+            return
+        self._voice_refresh()
+        if self.plugins is not None:
+            self.jobs["voice"] = self.win.after(250, self._voice_tick)
+
+    def _voice_refresh(self) -> None:
+        status = self._voice_state()
+        seen = (status.copy(), bool(self.cfg.get("voice_enabled")))
+        if seen == self._voice_seen:
+            return
+        self._voice_seen = seen
+        enabled, active = seen[1], bool(status.get("active"))
+        state = status.get("state", "off")
+        error = status.get("operation_error")
+        self.voice_status.configure(text=f"{state.title()} · {error or status.get('message', 'Open Hub to connect')}",
+                                    fg=self.pal["danger_text"] if state == "error" or error else self.pal["ink"])
+        receipt = status.get("last_command", {})
+        self.voice_command_result.configure(text=receipt.get("message", ""),
+                fg=self.pal["danger_text"] if receipt.get("state") == "failed" else self.pal["muted"])
+        self.b_voice.text("Stop Hub voice" if active else "Start Hub voice")
+        self.b_voice.enable(self.plugins is not None and (active or enabled) and state != "stopping")
+        self.b_voice_connect.enable(self.plugins is not None and state != "connecting")
+        self.b_voice_settings.enable(self.plugins is not None)
+        self.b_voice_command.text("Send command" if status.get("command_recording") else "Record command")
+        self.b_voice_command.enable(self.plugins is not None and enabled and status.get("connected") and
+                                    status.get("capture_available", True) and
+                                    (not active or status.get("mode") == "local") and state != "stopping")
+        self.r_voice_retry.show(bool(status.get("pending_command")))
+        self.b_voice_retry.enable(self.plugins is not None and bool(status.get("pending_command")))
+
+    def _voice_enabled_changed(self) -> None:
+        if self.plugins is not None:
+            self.plugins.sync_config()
+        self._voice_refresh()
+
+    def _voice_toggle(self) -> None:
+        if self.plugins is not None:
+            self.plugins.toggle()
+            self._voice_refresh()
+
+    def _voice_connect(self) -> None:
+        if self.plugins is not None:
+            self.plugins.connect()
+            self._voice_refresh()
+
+    def _voice_open(self) -> None:
+        if self.plugins is not None:
+            self.plugins.open_settings()
+
+    def _voice_command(self) -> None:
+        if self.plugins is not None:
+            self.plugins.start_command()
+            self._voice_refresh()
+
+    def _voice_retry(self) -> None:
+        if self.plugins is not None:
+            self.plugins.retry_command()
+
     # --- settings view -----------------------------------------------------------------------
     def _build_settings(self, f) -> None:
         """Title row, the scroll-only rule at 56, the groups in a body canvas from 64 (the
@@ -2416,7 +2555,7 @@ class AppWindow:
     def _listening(self, parent) -> None:
         p = self.pal
         g = self._group(parent, "Listening")
-        r = _Row(self, g, "Trigger key", "A headset button, media key or F13; double-tap records, triple-tap opens this, a tap stays the key's own")
+        r = _Row(self, g, "Trigger key", "A headset button, media key or F13; double-tap records, triple-tap opens the app or toggles enabled voice, a tap stays the key's own")
         # three widgets in one right-aligned group: packed straight into r.right they hugged the
         # LEFT edge of the control column and broke the one right edge every other row shares
         ground = r.right["bg"]
@@ -2777,7 +2916,7 @@ class AppWindow:
         c.bind("<Right>", lambda e: set_(val[0] + 0.01, True))
         paint()
 
-    def _toggle(self, parent, value, key="haze") -> None:
+    def _toggle(self, parent, value, key="haze", on_change=None) -> None:
         """36 x 20. Off: the ground with a `stroke_field` hairline round it and a 12 px `muted`
         knob (ink under the pointer); on: a `ring` track (a touch of ink under the pointer)
         with a 14 px white knob. A flip slides the knob in three frames (t = 0, .5, 1, 33 ms
@@ -2822,6 +2961,8 @@ class AppWindow:
             steps = (0.0, 0.5, 1.0) if on[0] else (1.0, 0.5, 0.0)
             slide(steps if self.motion else steps[-1:])
             self.save()
+            if on_change:
+                on_change()
 
         self.ctl[key] = l
         l.bind("<Enter>", lambda e: paint(True))
@@ -3549,8 +3690,8 @@ class AppWindow:
         t.bind("<FocusOut>", lambda e: focus(False))
         t.bind("<KeyRelease>", lambda e: (fit(), t.changed()))
         t.bind("<Configure>", fit)
-        t.bind("<Tab>", lambda e: (t.tk_focusNext().focus_set(), "break")[1])
-        t.bind("<Shift-Tab>", lambda e: (t.tk_focusPrev().focus_set(), "break")[1])
+        t.bind("<Tab>", lambda e: (self._tab(False), "break")[1])
+        t.bind("<Shift-Tab>", lambda e: (self._tab(True), "break")[1])
         t.bind("<Control-Return>", lambda e: (self._update(), "break")[1])
         if lines[1] == 1:
             t.bind("<Return>", lambda e: (commit and commit(), "break")[1])
@@ -3589,8 +3730,8 @@ class AppWindow:
         t.fit = fit
         t.bind("<KeyRelease>", fit)
         t.bind("<Configure>", fit)
-        t.bind("<Tab>", lambda e: (t.tk_focusNext().focus_set(), "break")[1])
-        t.bind("<Shift-Tab>", lambda e: (t.tk_focusPrev().focus_set(), "break")[1])
+        t.bind("<Tab>", lambda e: (self._tab(False), "break")[1])
+        t.bind("<Shift-Tab>", lambda e: (self._tab(True), "break")[1])
         t.bind("<Control-Return>", lambda e: (self._update(), "break")[1])
         self.win.after_idle(fit)
         return t

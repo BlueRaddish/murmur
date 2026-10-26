@@ -11,3 +11,6 @@ python tests/test_brand.py
 python tests/test_promptify.py
 python tests/test_connect.py
 python tests/test_vault.py
+python tests/test_plugins.py
+python tests/test_plugins_ui.py
+python tests/test_hub_integration.py

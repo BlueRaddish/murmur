@@ -58,6 +58,38 @@
   without unrelated unpublished application features. Build no longer force-kills
   an installed copy. Full method, verification routes and limits: docs/memory.md.
 
+## Optional RaddishHub input (2026-10-13, v1.2.0 local)
+
+- The initial standalone voice prototype has moved into RaddishHub. Murmur is an optional
+  input adapter; it loads no provider and installs no realtime dependency. Hub owns voice,
+  credentials, models, reasoning and command receipts. Legacy config choices and encrypted
+  credentials remain untouched for Hub's one-time migration and rollback.
+- Plugins remains a visible destination (Ctrl+4), while Settings retains Ctrl+3. Enable,
+  Connect, Start/Stop Hub voice and Open Hub settings form the setup/repeated-use path.
+  Disabled triple-tap opens Murmur; enabled triple-tap toggles the selected Hub voice mode.
+- In Hub local mode, held/persistent recordings capture a transcript-only delivery sink.
+  Assistant takes bypass Typist, clipboard, dictation history and window.receive. Ordinary
+  dictation retains its original path when Hub voice is off. Record/Send command also works
+  as an explicit local capture path; local idle/transcribing feedback follows actual capture.
+- Authenticated loopback HTTP uses a per-user descriptor, exact 127.0.0.1 endpoints, header
+  tokens, bounded responses, no redirects/proxies and explicit voice state requests. The
+  keyboard hook hands requests to a worker rather than waiting on network operations.
+- Both apps lock byte zero of APPDATA/raddishhub/audio.lock for capture. Normal dictation
+  also participates, so independently starting Hub cannot overlap its microphone. Process
+  exit releases the lease. Epoch cancellation protects queued output and later audio buffers;
+  enabled persistent chord stops wait through the tap window to distinguish a triple.
+- Pending assistant commands are saved with Windows DPAPI before transmission. Retries use
+  their original IDs; a receipt removes the draft, and the result remains visible. Invalid
+  saved drafts are preserved for recovery. No failed assistant input is pasted elsewhere.
+- Stop voice and disabling input stop Hub voice. Closing/quitting Murmur disconnects only
+  this input and stops local capture; independently owned Hub voice continues. Shutdown
+  draining is bounded and pending encrypted drafts survive a restart.
+- Existing regressions plus test_plugins.py and test_plugins_ui.py cover the adapter and real
+  Tk states. test_hub_integration.py uses the adjacent Hub source with an isolated store,
+  fake capture and silent TTS, proving authenticated command receipts, heartbeat, independent
+  shutdown and the shared capture lease. Provider/audio protocol checks now live in Hub.
+  Actual user speech, hardware button behavior and live cloud voice remain separate checks.
+  See docs/voice-plugin-ux.md for the current input/recovery contract.
 
 Decisions
 - Single file, no package. Clipboard-paste over keystroke typing: instant for long text,

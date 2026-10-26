@@ -4,8 +4,8 @@
 
 <p align="center"><img src="docs/overlay.png" alt="the murmur bar at rest, listening, and transcribing" width="200"></p>
 
-**Completely local.** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) runs
-on your own CPU; your voice never leaves the machine. And **no language model "cleans up"
+**Local dictation by default.** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) runs
+on your own CPU; dictation audio stays on the machine. And **no language model "cleans up"
 your words** - `rebase`, `tmux`, `GDScript` come out as you said them. A `vocab.txt` of
 your own terms is handed to Whisper as a prompt so it prefers those spellings.
 
@@ -28,7 +28,7 @@ sentences reworded on the way through, murmur is the wrong tool on purpose.
 The trade: Windows only, CPU-sized models (a sentence in ~1-2 s on a laptop), and English-tuned
 models by default (multilingual ones are a Settings switch away).
 
-## Everything stays on this machine
+## Local dictation and optional cloud features
 
 Version 1.0.1 reduces numeric-library allocations and bounds unused UI images.
 The model stays ready; model, accuracy and streaming settings are unchanged.
@@ -40,21 +40,25 @@ or UI and does not claim the running app's instance. Figures are committed memor
 which is different from the current physical working set.
 
 Cloud dictation tools stream your microphone to a server and hand the transcript to an LLM
-before it reaches you. murmur has no server side at all:
+before it reaches you. Ordinary murmur dictation runs without a server:
 
 - **Audio** is recorded into memory, transcribed by Whisper on this computer, and discarded.
   No account, no API key, no telemetry.
 - **Network** is used exactly once: the first run downloads the model (~150 MB) from Hugging
-  Face. After that murmur checks the local copy first and never goes online again - it works
+  Face. After that ordinary dictation checks the local copy first and needs no network - it works
   with Wi-Fi off.
 - **Text** goes to your clipboard and, if you keep history on, to
   `%APPDATA%\murmur\history.jsonl` - a plain file you can read, prune (Settings > retention,
   0 keeps nothing) or delete. The log next to it (`murmur.log`) records timings and word
   counts, never the words.
 - **Nothing rewrites you.** What Whisper hears is what gets typed, technical terms included.
-- **One opt-in exception:** the Promptify button (below) sends *that one dictation* to an LLM
+- **Promptify, opt-in:** the Promptify button (below) sends *that one dictation* to an LLM
   you choose, on your own login, and only when you press it. The transcript itself is never
   changed, and the log still records timings, never text.
+- **RaddishHub input, optional plugin:** murmur can send assistant commands to the Hub running
+  on this computer without typing or changing your clipboard. Hub owns the assistant, voice
+  replies, model settings and command receipts. Its local mode uses murmur's Whisper input;
+  its optional realtime mode streams audio to OpenAI with a separate billed API key.
 
 ## Install
 
@@ -74,8 +78,9 @@ python murmur.py
    model downloads (`base.en`, ~150 MB, first run only).
 2. Click into any text field, hold **Ctrl+Win**, say a sentence, let go. It types.
 3. Thinking out loud? **Double-tap Ctrl+Win** and it keeps recording until you press again.
-4. **Triple-tap Ctrl+Win** to open the murmur window: everything you dictated in the last
-   7 days, ready to copy back.
+4. **Triple-tap Ctrl+Win** to open the murmur window when Hub input is disabled: everything
+   you dictated in the last 7 days, ready to copy back. With Hub input enabled, triple-tap
+   starts or stops Hub voice; the tray's Open murmur action always opens the window.
 5. Whisper mangles a project term? Tray icon > **Edit vocab.txt**, add the spelling, restart.
 6. Optional: in the window's **Promptify** section, connect an engine and turn any rambling
    take into a clean prompt for Claude.
@@ -86,8 +91,8 @@ python murmur.py
 |---|---|
 | Hold Ctrl+Win, speak, release | text is typed where the cursor is |
 | Double-tap Ctrl+Win | **persistent mode**: keeps recording until you press Ctrl+Win again |
-| Triple-tap Ctrl+Win | opens the murmur window |
-| Trigger key (opt-in) | one key: double-tap to start or stop a recording, triple-tap for the window; a single tap still does the key's own job |
+| Triple-tap Ctrl+Win | opens the window; with Hub input enabled, starts/stops Hub voice |
+| Trigger key (opt-in) | one key: double-tap to start or stop a recording; triple-tap follows the same window/Hub action as Ctrl+Win |
 | Tray icon right-click | start/stop, edit vocab, open log, quit |
 
 (Ctrl+Cmd on a Mac keyboard.) The glass stick is near-invisible at rest. While you talk it
@@ -118,9 +123,46 @@ ordinary sentence it cost 20 s and kept a random sample. `"streaming": false` in
 `small.en` is noticeably more accurate on technical terms than the default `base.en`, at
 about twice the time per pass; switch in Settings if you prefer accuracy.
 
+## RaddishHub input plugin
+
+Install or start [RaddishHub](../raddishhub/README.md), then open murmur from the tray and choose
+**Plugins** (Ctrl+4). Turn on **Enable input** and use **Connect**. Connect can start the
+installed Hub in the background. **Open Hub settings** takes you to the assistant's voice mode,
+models, reasoning, voice and credentials; these settings are owned by Hub.
+
+**Start Hub voice**, the tray action, or triple-tap Ctrl+Win/your bound recording key toggles
+the selected Hub voice mode:
+
+- **Local:** hold the recording key or double-tap for a longer command. Whisper transcribes
+  on this computer and sends the command to Hub. It never reaches your clipboard, focused app
+  or murmur's dictation history. Hub speaks the result and keeps its command receipt.
+- **Realtime:** Hub owns the microphone and audio conversation. Murmur's recording controls
+  wait until realtime voice stops. Use headphones when interrupting replies.
+
+**Record command** is also available for a local command without starting continuous voice;
+press **Send command** when finished. When Hub voice is off, the usual recording hotkeys keep
+their dictation behavior. **Start when murmur opens** is optional and starts Hub's selected mode.
+
+**Stop Hub voice** or disabling this input ends Hub voice. Closing or quitting murmur
+disconnects the input and leaves Hub running independently; use Hub itself to stop it later.
+Normal dictation and Hub realtime capture share a microphone lease, including when Hub starts
+from its own dashboard. An enabled chord stop waits through the 0.4-second tap window so a
+triple-tap can switch modes without pasting the old recording.
+
+Connection failures remain visible. Unsent commands are encrypted for your Windows account
+under `%APPDATA%\murmur\plugins\raddishhub\pending.dpapi`; **Retry commands** reuses the same
+command IDs so a lost reply cannot execute an action twice. Failed delivery never falls back
+to typing. No audio recording is written to disk by this adapter.
+
+Murmur no longer installs or runs a realtime provider. Hub handles the optional voice dependency
+and API key. On migration, Hub imports supported old murmur voice choices and the encrypted
+credential once, preserving the originals for rollback and retaining existing Hub settings.
+Existing ChatGPT/Codex sign-in does not supply Realtime API access. Hub's realtime usage is
+billed separately; ordinary murmur dictation remains local and needs no API key.
+
 ## The window
 
-Triple-tap the chord, or double-click the tray icon.
+Triple-tap the chord when Hub input is disabled, or use Open murmur from the tray.
 
 **History** - everything transcribed in the last 7 days: copy it back if a paste went missing
 or you overwrote the clipboard, **edit** it when Whisper misheard a word (the fix is what
@@ -178,7 +220,8 @@ changes apply as you make them.
 
 **Extra trigger key.** Settings > Trigger key > Change... binds any single key - a wired
 headset's inline button, a media key, F13 on a macro pad. Double-tap it to start a recording
-and again to stop, triple-tap for the window. A single tap is sent back out as the key itself
+and again to stop; triple-tap opens the window or toggles enabled Hub voice. Outside realtime
+voice, a single tap is sent back out as the key itself
 (0.4 s late, while murmur waits to see if a second tap follows), so a headset's Play/Pause keeps
 playing and pausing; during a recording a single tap stops it. A key that can really be held
 (a keyboard key) also records while held - a headset button can't, Windows reports it as an
@@ -228,7 +271,9 @@ winget install JRSoftware.InnoSetup      # optional, for the installer
 of new audio have piled up a window (up to 30 s) is decoded, every segment but the last is
 committed and the pointer moves to where that last segment starts. On release the remaining
 tail is transcribed, the committed text is joined in front, the whole thing is placed on the
-clipboard and Ctrl+V is sent; the text stays on the clipboard afterwards. The model is loaded
+clipboard and Ctrl+V is sent; the text stays on the clipboard afterwards. An assistant take
+instead uses its captured transcript sink to send to authenticated loopback Hub, with no paste.
+The model is loaded
 from the local cache without asking Hugging Face first, and CTranslate2's OpenMP threads are
 told not to spin-wait (`KMP_BLOCKTIME=0`), which matters on a busy CPU. `overlay.py` renders
 the stick with PIL into a per-pixel-alpha layered window (crisp at any DPI, click-through);
@@ -238,14 +283,21 @@ the stick with PIL into a per-pixel-alpha layered window (crisp at any DPI, clic
 
 ```
 python tests/test_murmur.py
+python tests/test_plugins.py
+python tests/test_plugins_ui.py
+python tests/test_hub_integration.py
 ```
 
 Drives the hold/double-tap/triple-tap/trigger-key state machine with fake key events, then
 synthesizes a sentence with Windows TTS and checks Whisper gets the technical words back.
 `tests/test_window.py` drives the window, `tests/test_brand.py` pins the mark to Chrome's
 raster of the SVG, and `tests/test_promptify.py` runs the engine layer against fake CLIs
-(envelopes, JSONL, auth errors, timeout, cancel) - no login or network needed. `./test.sh`
-runs them all.
+(envelopes, JSONL, auth errors, timeout, cancel) - no login or external network needed.
+The plugin checks cover authenticated loopback, transcript-only delivery, encrypted retry,
+cross-process capture ownership and real Tk recovery. The integration check uses the adjacent
+RaddishHub source tree, an isolated Hub store, fake capture and silent speech; an alternate Hub
+source path may be passed as its argument. `./test.sh` runs them all. Actual user speech and
+live cloud voice need separate checks.
 
 ---
 
