@@ -579,9 +579,12 @@ class Murmur:
         self.chord_started = 0.0
         self.chord_gen = 0
         self.chord_stop_take = None       # enabled persistent stop waits for a possible third tap
+        self.chord_arming = None          # no microphone or Hub admission until this request resolves
+        self.chord_arm_gen = 0
+        self.chord_blocked = False        # an extended shortcut stays blocked until all modifiers lift
         self.taps = 0                     # length of the current fast-tap run
         self.lock = threading.Lock()      # one transcription at a time
-        self.ctl = threading.Lock()       # start/stop/toggle come from listener, tray and filter threads
+        self.ctl = threading.RLock()      # timer validation and nested start/stop share one atomic boundary
         self.pending = 0                  # transcriptions queued or running
         self.listener = None
         self.take = None                  # the Take being recorded (streaming state)
@@ -595,6 +598,8 @@ class Murmur:
             callback(stage)
 
     def _set(self, state: str) -> None:
+        if state in ("idle", "busy") and getattr(self, "chord_arming", None):
+            state = "arming"              # an older decode must not hide the pending capture indicator
         self.state = state
         self.on_state(state)
 
@@ -634,6 +639,7 @@ class Murmur:
 
     def start(self, persistent: bool, delivery=None, delivery_factory=None) -> None:
         with self.ctl:
+            self._cancel_chord_arm_locked(restore=False)
             plugins = getattr(self, "plugins", None)
             local_input = plugins is not None and getattr(plugins, "local_input", False)
             if self._voice_active() and not local_input:
@@ -678,6 +684,7 @@ class Murmur:
             self._record_locked(request["persistent"], delivery)
 
     def _cancel_preparing_locked(self) -> None:
+        self._cancel_chord_arm_locked()
         request, self._preparing = getattr(self, "_preparing", None), None
         if request is not None:
             request["cancelled"].set()
@@ -729,7 +736,7 @@ class Murmur:
 
     def toggle(self) -> None:
         """Tray menu: one click starts persistent, the next stops."""
-        if self.recording or getattr(self, "_preparing", None):
+        if self.recording or getattr(self, "_preparing", None) or getattr(self, "chord_arming", None):
             self.stop()
         else:
             self.start(persistent=True)
@@ -765,9 +772,45 @@ class Murmur:
     def _chord_down(self) -> bool:
         return bool(self.held & CTRL_KEYS) and bool(self.held & CMD_KEYS)
 
+    def _cancel_chord_arm_locked(self, restore=True) -> None:
+        if getattr(self, "chord_arming", None) is None:
+            return
+        self.chord_arm_gen += 1
+        self.chord_arming = None
+        if restore and self.state == "arming":
+            self._set("persistent" if self.recording and self.persistent else
+                      "recording" if self.recording else
+                      "busy" if self.pending or getattr(self, "_preparing", None) else "idle")
+
+    def _arm_chord(self, persistent, released=False, delay=HOLD_S) -> None:
+        self.chord_arm_gen = getattr(self, "chord_arm_gen", 0) + 1
+        gen = self.chord_arm_gen
+        self.chord_arming = (gen, persistent, released, getattr(self, "voice_epoch", 0))
+        self._set("arming")
+        self.later(delay, self._chord_arm_ready, gen)
+
+    def _chord_arm_ready(self, gen) -> None:
+        # Hold the same lock through validation and start: release/Arrow cannot invalidate
+        # the request in the gap between a successful check and opening the microphone.
+        with self.ctl:
+            request = getattr(self, "chord_arming", None)
+            if request is None or request[0] != gen:
+                return
+            _, persistent, released, epoch = request
+            if (getattr(self, "chord_blocked", False) or self.held - CTRL_KEYS - CMD_KEYS
+                    or epoch != getattr(self, "voice_epoch", 0) or not released and not self._chord_down()):
+                self._cancel_chord_arm_locked()
+                return
+            self._cancel_chord_arm_locked(restore=False)
+            self.taps = 0                 # a genuine hold/completed double-tap is not a new tap run
+            self.start(persistent=persistent)
+            if not self.recording and not getattr(self, "_preparing", None):
+                self._set("busy" if self.pending else "idle")
+
     def chord_pressed(self, now: float) -> None:
+        self._cancel_chord_arm_locked()
         self.chord_started = now
-        run = now - self.last_chord_release < DOUBLE_TAP_S
+        run = self.taps > 0 and now - self.last_chord_release < DOUBLE_TAP_S
         if self.cfg.get("voice_enabled", False):
             run = run and self.taps > 0
             with self.ctl:
@@ -790,10 +833,22 @@ class Murmur:
                 return
             self.stop()
             return
-        self.start(persistent=run)
+        if self._voice_active() and not getattr(self.plugins, "local_input", False):
+            return
+        self._arm_chord(persistent=run)
 
     def chord_released(self, now: float) -> None:
+        if getattr(self, "chord_blocked", False):
+            return
         self.last_chord_release = now
+        if getattr(self, "chord_arming", None):
+            self._cancel_chord_arm_locked(restore=False)
+            if self.taps == 2:
+                # Let a third quick tap open the window/Hub without briefly opening a mic.
+                self._arm_chord(persistent=True, released=True, delay=DOUBLE_TAP_S)
+            else:
+                self._set("busy" if self.pending else "idle")
+            return
         if self.cfg.get("voice_enabled", False):
             if now - self.chord_started >= HOLD_S:
                 self.taps = 0             # a real dictation hold is not a tap in a triple run
@@ -815,18 +870,28 @@ class Murmur:
         self.stop(chord_stop=(gen, take))
 
     def on_press(self, key) -> None:
-        self.held.add(key)
-        down = self._chord_down()
-        if down and not self.chord_was_down:
-            self.chord_pressed(time.monotonic())
-        self.chord_was_down = down
+        with self.ctl:
+            self.held.add(key)
+            down = self._chord_down()
+            extra = self.held - CTRL_KEYS - CMD_KEYS
+            if extra and not self.recording and (self.held & (CTRL_KEYS | CMD_KEYS)
+                                                  or getattr(self, "chord_arming", None)):
+                self.chord_blocked = True
+                self.taps = 0
+                self._cancel_preparing_locked()
+            if down and not self.chord_was_down and not getattr(self, "chord_blocked", False):
+                self.chord_pressed(time.monotonic())
+            self.chord_was_down = down
 
     def on_release(self, key) -> None:
-        self.held.discard(key)
-        down = self._chord_down()
-        if self.chord_was_down and not down:
-            self.chord_released(time.monotonic())
-        self.chord_was_down = down
+        with self.ctl:
+            self.held.discard(key)
+            down = self._chord_down()
+            if self.chord_was_down and not down:
+                self.chord_released(time.monotonic())
+            self.chord_was_down = down
+            if not self.held & (CTRL_KEYS | CMD_KEYS):
+                self.chord_blocked = False
 
     def win32_event_filter(self, msg, data) -> bool:
         """Runs for every key, before pynput's own handling. Two jobs: report the next key to a
@@ -1078,14 +1143,16 @@ class Murmur:
         self.listener.start()
 
     def quit(self) -> None:
+        with self.ctl:
+            self._cancel_preparing_locked()
         if self.listener:
             self.listener.stop()
 
 
 # --- UI: tray icon, overlay, app window -------------------------------------------
-COLORS = {"idle": "#8b908b", "recording": "#dc3232", "persistent": "#dc3232", "busy": "#ffaa32",
+COLORS = {"idle": "#8b908b", "arming": "#ffaa32", "recording": "#dc3232", "persistent": "#dc3232", "busy": "#ffaa32",
           "loading": "#ffaa32"}   # tray tints: the fallbacks when config's colours are unusable
-LABELS = {"idle": "ready (Ctrl+Win)", "recording": "recording", "persistent": "persistent, Ctrl+Win stops",
+LABELS = {"idle": "ready (Ctrl+Win)", "arming": "waiting to record (microphone off)", "recording": "recording", "persistent": "persistent, Ctrl+Win stops",
           "busy": "transcribing...", "loading": "loading model..."}
 CFG_COLOR = {"recording": "color", "persistent": "color", "busy": "color_busy", "loading": "color_busy"}
 

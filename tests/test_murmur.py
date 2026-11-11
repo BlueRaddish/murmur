@@ -40,9 +40,11 @@ def fresh():
     m.state = "idle"; m.held = set(); m.recording = m.persistent = m.chord_was_down = False
     m.trigger_down = False; m.taps = 0; m.on_open = lambda: None
     m.trig_taps = m.trig_gen = 0; m.trig_held = False
-    m.last_chord_release = 0.0; m.lock = __import__("threading").Lock(); m.ctl = __import__("threading").Lock(); m.pending = 0
+    m.last_chord_release = 0.0; m.lock = __import__("threading").Lock(); m.ctl = __import__("threading").RLock(); m.pending = 0
     m.handle = lambda audio, take=None: None  # never touch the model here
     m.take = None
+    m.timers = []
+    m.later = lambda delay, fn, *args: m.timers.append((delay, fn, args))
     return m
 
 def press(m, k): m.on_press(k)
@@ -51,23 +53,37 @@ def chord(m, down=True):
     if down: press(m, Key.ctrl_l); press(m, Key.cmd)
     else: release(m, Key.cmd); release(m, Key.ctrl_l)
 
-# hold mode
-m = fresh(); chord(m); assert m.recording and not m.persistent
+def fire(m, delay):
+    due = [t for t in m.timers if t[0] == delay]
+    m.timers = [t for t in m.timers if t[0] != delay]
+    for _, fn, a in due: fn(*a)
+
+
+def hold(m):
+    chord(m)
+    assert not m.recording and m.state == "arming"
+    fire(m, murmur.HOLD_S)
+
+
+# A real hold acknowledges immediately but opens no microphone until the delay.
+m = fresh(); hold(m); assert m.recording and not m.persistent
 chord(m, False); assert not m.recording and m.recorder.calls == ["start", "stop"]
-# extra keys while holding don't restart; order of release doesn't matter
-m = fresh(); chord(m); press(m, Key.shift); release(m, Key.shift)
+# Once recording, extra keys do not restart it; either modifier can end the hold.
+m = fresh(); hold(m); press(m, Key.shift); release(m, Key.shift)
 release(m, Key.ctrl_l); assert not m.recording; release(m, Key.cmd)
 assert m.recorder.calls == ["start", "stop"]
-# double tap -> persistent; release keeps recording; next chord stops
+# Quick double-tap resolves after the third-tap window; no throwaway first take.
 import time as _t
-m = fresh(); chord(m); chord(m, False); m.last_chord_release = _t.monotonic()
-chord(m); assert m.persistent and m.recording; chord(m, False); assert m.recording
-m.last_chord_release -= 1                       # a slow later press: stop, not a tap run
-chord(m); assert not m.recording; chord(m, False); assert not m.recording
-assert m.recorder.calls == ["start", "stop", "start", "stop"]
-# slow second tap is just another hold
-m = fresh(); chord(m); chord(m, False); m.last_chord_release = _t.monotonic() - 1.0
-chord(m); assert m.recording and not m.persistent; chord(m, False); assert not m.recording
+m = fresh(); chord(m); chord(m, False)
+assert m.recorder.calls == []
+chord(m); chord(m, False); assert m.state == "arming" and not m.recording
+fire(m, murmur.DOUBLE_TAP_S); assert m.persistent and m.recording
+m.last_chord_release -= 1
+chord(m); assert not m.recording; chord(m, False)
+assert m.recorder.calls == ["start", "stop"]
+# A genuine hold resets the tap run, including a fast following hold.
+m = fresh(); hold(m); chord(m, False); hold(m)
+assert m.recording and not m.persistent; chord(m, False)
 # trigger key: ignored when unbound; bound, every edge is swallowed and counted. Timers are
 # queued (m.later) and fired by hand, so the test controls "no further tap came"
 class D: vkCode = murmur.VK_MEDIA_PLAY_PAUSE
@@ -130,20 +146,20 @@ chord(m, False); assert not m.recording
 # headset start then chord stops it too
 m = fresh(); m.toggle(); assert m.persistent; chord(m); assert not m.recording
 # streaming off in config: the take is transcribed whole at release, handle() never waits
-m = fresh(); m.cfg["streaming"] = False; chord(m); assert m.take.done.is_set(); chord(m, False)
-m = fresh(); chord(m); assert not m.take.done.is_set(); chord(m, False)
+m = fresh(); m.cfg["streaming"] = False; hold(m); assert m.take.done.is_set(); chord(m, False)
+m = fresh(); hold(m); assert not m.take.done.is_set(); chord(m, False)
 print("state machine ok")
 
 # mic failure: stays idle, no crash
 m = fresh()
 def boom(): raise RuntimeError("no mic")
-m.recorder.start = boom; chord(m); assert not m.recording; chord(m, False); assert not m.recording
+m.recorder.start = boom; hold(m); assert not m.recording; chord(m, False); assert not m.recording
 # two back-to-back dictations: "idle" only after the second one finishes
 states = []
 m = fresh(); m.on_state = states.append
 real_handle = murmur.Murmur.handle
-chord(m); chord(m, False); m.last_chord_release -= 1; chord(m); chord(m, False)
-assert m.pending == 2 and states == ["recording", "busy", "recording", "busy"], states
+hold(m); chord(m, False); m.last_chord_release -= 1; hold(m); chord(m, False)
+assert m.pending == 2 and states == ["arming", "recording", "busy", "arming", "recording", "busy"], states
 m.transcribe = lambda a, prev="": ""; m.typist = None
 logged = []; _log = murmur.log; murmur.log = logged.append
 real_handle(m, np.zeros(0)); assert "idle" not in states
@@ -469,14 +485,14 @@ tone = (0.1 * np.sin(np.arange(2048) / 16000 * 2 * np.pi * 180) + 0.05 * np.sin(
 o.level = 1.0
 for x in (None, np.zeros(2048, dtype=np.float32), tone, np.full(2048, np.nan, dtype=np.float32)):
     o._analyse(x)
-    for st in ("idle", "recording", "persistent", "busy", "loading"):
+    for st in ("idle", "arming", "recording", "persistent", "busy", "loading"):
         for o.busymix in (0.0, 0.5):
             o.state = st; img = o._render(); assert img.size == (o.w, o.h)
 o.bands[:] = 0; o._analyse(tone); assert o.bands.max() > 0.3 and o.bands.min() < o.bands.max()   # tone lifts its bands
 for hz in (True, False):                              # haze on and off, every state
     o.configure({"color": "#00ff00", "haze": hz})
     o.level = 1.0
-    for st in ("idle", "recording", "persistent", "busy", "loading"):
+    for st in ("idle", "arming", "recording", "persistent", "busy", "loading"):
         o.state = st; assert o._render().size == (o.w, o.h)
 # the haze is no longer clipped: with it on, the glow crosses the line where the window edge
 # used to be (row ext) and has faded out before the new edge, at rest and lit alike

@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix="murmur-hub-integration-") as temp:
         app.recording = app.persistent = False
         app.take = None
         app.voice_epoch = app.pending = 0
-        app.ctl, app.lock = threading.Lock(), threading.Lock()
+        app.ctl, app.lock = threading.RLock(), threading.Lock()
         app.on_state = lambda state: calls.append(state)
         app.on_text = lambda text: (_ for _ in ()).throw(AssertionError("Assistant reached history/window.receive"))
         app.typist = SimpleNamespace(type=lambda text: (_ for _ in ()).throw(AssertionError("Assistant reached clipboard/paste")))

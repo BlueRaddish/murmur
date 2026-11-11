@@ -31,7 +31,7 @@ AC_SRC_ALPHA = 1
 HWND_TOPMOST = -1
 SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE = 0x2, 0x1, 0x10
 
-COLORS = {"idle": (220, 220, 230), "recording": (230, 60, 60), "persistent": (230, 60, 60),
+COLORS = {"idle": (220, 220, 230), "arming": (255, 170, 50), "recording": (230, 60, 60), "persistent": (230, 60, 60),
           "busy": (255, 170, 50), "loading": (255, 170, 50)}
 
 
@@ -396,6 +396,8 @@ class Overlay:
     def _live_color(self, state: str):
         """Accent colour, breathing slowly while recording, crossfading to the transcribing
         colour as busymix rises."""
+        if state == "arming" or state == "idle" and getattr(self, "arming_tint", False):
+            return self.colors["arming"]
         acc = self.colors["recording"]
         light = tuple(min(255, int(c * 0.6 + 255 * 0.4)) for c in acc)
         breath = 0.5 + 0.5 * np.sin(2 * np.pi * self.ctime * 0.45)
@@ -610,6 +612,11 @@ class Overlay:
     def tick(self) -> None:
         while not self.q.empty():
             self.state = self.q.get()
+        if self.state != "idle":
+            self.arming_tint = self.state == "arming"
+        if self.state == "arming":
+            self.bands[:] = 0            # a steady orange stick, never a pretend microphone waveform
+            self.split = self.busymix = 0.0
         now = self.clock()
         dt = min(0.2, max(0.0, now - self.t_last))     # a dropped frame must not jump the eases
         self.t_last = now

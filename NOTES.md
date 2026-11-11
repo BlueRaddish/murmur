@@ -1,5 +1,28 @@
 # Working notes
 
+## Bluetooth shortcut delay (2026-11-11, v1.2.3 local)
+
+- Ctrl+Win now acknowledges with a steady orange indicator before a 300 ms
+  microphone-free delay. Extended shortcuts cancel through full modifier release;
+  timer validation and start share the recording control lock. The orange state
+  has a truthful tray label and does not sample audio or display a waveform.
+- Quick double-taps resolve after the third-tap window. Triple-taps open the
+  window/Hub without a throwaway microphone stream; genuine holds reset tap runs.
+  Hub target admission is delayed too, and release/voice handoff cancels it.
+- The new no-capture shortcut check fails against the previous source. The
+  candidate passes key-order/repeat/release cases, 30 competing timer cancellations,
+  tap and Hub admission checks, and the production orange renderer. Existing
+  transcription, overlay, authenticated plugin and real Hub integration suites pass.
+- A real native layered overlay on a never-activated desktop made 57 successful
+  blits and began controlled capture after 308 ms. Input desktop, foreground and
+  clipboard sequence were unchanged. This used a controlled recorder; physical
+  speech/headset audio quality is a separate acceptance check.
+- Research found no supported software-only way for the current classic JLab
+  ANC 3 configuration to retain A2DP music quality while its microphone is active.
+  Existing earbuds for both directions remain the requirement; no additional
+  microphone or disabled-HFP setup is imposed. Details and repeatable checks:
+  docs/bluetooth.md. A late extra key after capture starts remains ambiguous.
+
 ## Resource optimization (2026-10-28, public v1.0.1)
 
 - Reproduced unbounded Tk image retention across distinct background sizes. A

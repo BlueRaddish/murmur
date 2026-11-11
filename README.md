@@ -76,7 +76,8 @@ python murmur.py
 
 1. Start murmur - a tiny glass stick appears at the bottom of the screen and pulses while the
    model downloads (`base.en`, ~150 MB, first run only).
-2. Click into any text field, hold **Ctrl+Win**, say a sentence, let go. It types.
+2. Click into any text field, hold **Ctrl+Win**, wait for the brief orange glow to change
+   to the recording colour, say a sentence, let go. It types.
 3. Thinking out loud? **Double-tap Ctrl+Win** and it keeps recording until you press again.
 4. **Triple-tap Ctrl+Win** to open the murmur window when Hub input is disabled: everything
    you dictated in the last 7 days, ready to copy back. With Hub input enabled, triple-tap
@@ -95,7 +96,12 @@ python murmur.py
 | Trigger key (opt-in) | one key: double-tap to start or stop a recording; triple-tap follows the same window/Hub action as Ctrl+Win |
 | Tray icon right-click | start/stop, edit vocab, open log, quit |
 
-(Ctrl+Cmd on a Mac keyboard.) The glass stick is near-invisible at rest. While you talk it
+(Ctrl+Cmd on a Mac keyboard.) The glass stick glows orange for 300 ms before opening
+the mic. Release early or add another shortcut key, such as Arrow, to cancel.
+See [Bluetooth playback and recording](docs/bluetooth.md) for the delay, gestures
+and simultaneous earbud input/output limits.
+
+The glass stick is near-invisible at rest. While you talk it
 turns red and becomes a live spectrum of your voice, in one of three glass styles (Settings >
 Appearance > Waveform): a ribbon whose thickness and line follow the voice, an equaliser of
 separate glass pills that grow out of the stick, or liquid glass that merges and throws off

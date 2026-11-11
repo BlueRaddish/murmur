@@ -85,7 +85,7 @@ def fresh():
     app.trig_held = False
     app.chord_stop_take = None
     app.last_chord_release = app.chord_started = 0.0
-    app.lock, app.ctl = threading.Lock(), threading.Lock()
+    app.lock, app.ctl = threading.Lock(), threading.RLock()
     app.pending, app.recorder = 0, FakeRecorder()
     app.handled, app.typed, app.history, app.opened, app.timers, app.sent = [], [], [], [], [], []
     app.queued = threading.Event()
@@ -178,10 +178,12 @@ for stamp, duration in ((20.0, .05), (22.0, .5)):
     fire(app, murmur.DOUBLE_TAP_S)
     assert app.queued.wait(2) and app.handled[-1] is take and not app.recording
 
-# Ordinary genuine hold is immediate; the next fast tap is not persistent.
+# Ordinary hold opens capture after arming; the next fast tap is not persistent.
 app = fresh()
 FakeHub(app)
 chord(app, 30)
+assert app.state == "arming" and not app.recording
+fire(app, murmur.HOLD_S)
 chord(app, 30.5, False)
 assert app.queued.wait(2) and len(app.handled) == 1
 chord(app, 30.6)
@@ -291,6 +293,8 @@ def preparing_app():
 
 app, hub, requests = preparing_app()
 chord(app, 100)
+assert requests == [] and app.state == "arming"
+fire(app, murmur.HOLD_S)
 assert len(requests) == 1 and not app.recording and app.recorder.calls == [] and app.state == "busy"
 chord(app, 100.6, False)
 assert requests[0][1].is_set() and app._preparing is None
@@ -467,6 +471,7 @@ with tempfile.TemporaryDirectory(prefix="murmur-hub-test-") as temp:
                     manager.start_command()
                 else:
                     chord(app, 200 + previous_count)
+                    fire(app, murmur.HOLD_S)
                 wait_for(lambda: app.recording)
                 take = app.take
                 state["command_target"] = {"id": "alert-B", "revision": 8}
