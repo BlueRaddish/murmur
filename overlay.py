@@ -140,6 +140,7 @@ class Overlay:
     HAZE_PAD = 36    # extra margin each side with the haze on: its blur reaches ~3 sigma past the shape
     SS = 2           # supersampling
     ENTER, EXIT = 0.18, 0.65   # seconds: light up at once, let go over ~0.65 s and be *gone*
+    COLOR_SHIFT = 0.24        # presentation only; capture never waits for a colour transition
 
     def __init__(self, get_samples, scale: float = 1.0, window: bool = True):
         self.get_samples = get_samples   # () -> last ~2048 samples at 16 kHz, or None
@@ -167,6 +168,13 @@ class Overlay:
         self.level = 0.0                  # 0 = idle look, 1 = active look
         self.level_from = self.level_to = 0.0
         self.level_t0, self.level_dur = self.t_last, self.EXIT
+        self.tint = None
+        self.tint_from = None
+        self.tint_key = None
+        self.tint_state = "idle"
+        self.tint_t0 = self.t_last
+        self.animate_colors = True
+        self._refresh_motion_preference()
         self.ctime = 0.0                  # seconds of *active* time: colour/pulse phase
         self.split = 0.0                  # equaliser: 0 = pills fused into the stick, 1 = apart
         self.voice_t = -1e9               # when the voice was last loud enough to split
@@ -205,8 +213,18 @@ class Overlay:
         self.y = sh - self.ch - int(40 * self.scale) - self.ext
 
     # --- window -------------------------------------------------------------
+    def _refresh_motion_preference(self) -> None:
+        enabled = wt.BOOL()
+        if user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(enabled), 0):
+            self.animate_colors = bool(enabled.value)
+
+    def _window_proc(self, hwnd, message, wparam, lparam):
+        if message == 0x001A:             # WM_SETTINGCHANGE: observe the native preference at runtime
+            self._refresh_motion_preference()
+        return user32.DefWindowProcW(hwnd, message, wparam, lparam)
+
     def _make_window(self) -> None:
-        self._wndproc = WNDPROC(lambda h, m, w, l: user32.DefWindowProcW(h, m, w, l))
+        self._wndproc = WNDPROC(self._window_proc)
         wc = WNDCLASSW()
         wc.lpfnWndProc = self._wndproc
         ctypes.windll.kernel32.GetModuleHandleW.restype = wt.HMODULE
@@ -393,16 +411,35 @@ class Overlay:
     def _lerp(a, b, m):
         return tuple(int(a[i] + (b[i] - a[i]) * m) for i in range(3))
 
-    def _live_color(self, state: str):
-        """Accent colour, breathing slowly while recording, crossfading to the transcribing
-        colour as busymix rises."""
-        if state == "arming" or state == "idle" and getattr(self, "arming_tint", False):
+    def _target_color(self, state: str):
+        if state == "arming":
             return self.colors["arming"]
+        if state in ("busy", "loading"):
+            return self.colors["busy"]
         acc = self.colors["recording"]
         light = tuple(min(255, int(c * 0.6 + 255 * 0.4)) for c in acc)
         breath = 0.5 + 0.5 * np.sin(2 * np.pi * self.ctime * 0.45)
-        acc = self._lerp(acc, light, 0.18 * breath)
-        return self._lerp(acc, self.colors["busy"], self.busymix)
+        return self._lerp(acc, light, 0.18 * breath)
+
+    def _live_color(self, state: str):
+        # Direct render callers can still select a state without running a clock.
+        return self.tint if self.tint is not None and state == self.tint_state else self._target_color(state)
+
+    def _advance_color(self, now: float) -> None:
+        if self.state == "idle":
+            # Freeze the exact displayed shade, even if cancellation interrupts a blend.
+            self.tint_state = "idle"
+            return
+        group = "recording" if self.state == "persistent" else self.state
+        key = (group, self.colors[group])
+        target = self._target_color(self.state)
+        if key != self.tint_key:
+            self.tint_from = self.tint if self.tint is not None and self.level > 0 else target
+            self.tint_t0, self.tint_key = now, key
+        x = min(1.0, max(0.0, (now - self.tint_t0) / self.COLOR_SHIFT)) if self.animate_colors else 1.0
+        ease = x * x * (3 - 2 * x)
+        self.tint = self._lerp(self.tint_from, target, ease)
+        self.tint_state = self.state
 
     def _fill(self, img: Image.Image, mask: Image.Image, col) -> None:
         """Liquid glass in the state colour. Denser at the edge than in the middle (Fresnel: glass
@@ -542,7 +579,7 @@ class Overlay:
         t = self.ctime
         xs = np.linspace(0, 1, n_w, dtype=np.float32)
         wave = 0.5 + 0.5 * np.sin(2 * np.pi * (xs * 1.5 - t * 0.8))
-        base = self.colors["busy"]
+        base = self._live_color(self.state)  # the sweep shares the glass's evolving shade
         orange = np.array(base, np.float32)
         yellow = np.array([min(255, c * 0.55 + 255 * 0.45) for c in base], np.float32)
         row = orange[None, :] * (1 - wave[:, None]) + yellow[None, :] * wave[:, None]
@@ -612,8 +649,6 @@ class Overlay:
     def tick(self) -> None:
         while not self.q.empty():
             self.state = self.q.get()
-        if self.state != "idle":
-            self.arming_tint = self.state == "arming"
         if self.state == "arming":
             self.bands[:] = 0            # a steady orange stick, never a pretend microphone waveform
             self.split = self.busymix = 0.0
@@ -639,6 +674,8 @@ class Overlay:
         elif self.level <= 0.0:
             self.busymix = 0.0                         # the take is over: forget its colour
             self.bands[:] = 0                          # and its shape
+            self.tint = self.tint_key = None
+        self._advance_color(now)
         if self.state in ("recording", "persistent"):
             self._analyse(self.get_samples())
             if self.bands.max() > 0.12:

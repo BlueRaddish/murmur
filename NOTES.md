@@ -1,5 +1,25 @@
 # Working notes
 
+## Indicator colour continuity (2026-11-11, v1.2.4 local)
+
+- User found the delay appropriate but the colour changes abrupt. The arming
+  colour previously bypassed the shared transition and snapped to the recording
+  shade. Colour now follows a 240 ms smoothstep from the currently displayed
+  shade, including reversals and palette changes. Logical capture still starts
+  after the same 300 ms delay.
+- The transcription gradient uses the same evolving shade; dismissal freezes
+  the exact intermediate colour while opacity falls. No new looping effect or
+  renderer/cache layer. Windows' client-area animation preference is read at
+  startup and after WM_SETTINGCHANGE; its disabled path reaches the target directly.
+- New renderer tests pass for red/green/blue palettes, intermediate frames,
+  reversals, cancellation, frame-rate independence and disabled animation. The
+  v1.2.3 source fails the no-snap assertion. Existing gesture and full Murmur
+  suites pass, including real TTS and the earlier glow/cache/fade checks.
+- Production native overlay verified on a never-activated desktop: 100 captured
+  frames and 88 successful layered-window updates, with unchanged foreground,
+  clipboard sequence and input desktop. Before/after filmstrip visually inspected;
+  animated comparison retained. No live microphone or key injection.
+
 ## Bluetooth shortcut delay (2026-11-11, v1.2.3 local)
 
 - Ctrl+Win now acknowledges with a steady orange indicator before a 300 ms

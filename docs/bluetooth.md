@@ -12,6 +12,12 @@ opening a throwaway microphone stream. The pending indicator is steady orange;
 it does not animate a microphone waveform or use the custom transcription colour.
 The optional single trigger key keeps its existing gestures.
 
+The indicator blends between state colours over 240 ms, starting from its
+current displayed shade if interrupted. Cancelling freezes that shade while
+the glow fades out. The moving transcription gradient follows the same shade,
+so it does not jump ahead of the glass. This visual transition adds no capture
+delay. It respects Windows' client-area animation preference.
+
 The delay prevents accidental input requests during ordinary desktop switching.
 If an extra key arrives after the delay and capture has already started, the
 Bluetooth profile may already have changed. Intentional recording can also change
@@ -47,6 +53,11 @@ capture and clocks, plus the production overlay renderer. It checks shortcut
 key orders and repeats, modifier-release cancellation, stale and competing
 timers, recovery, tap gestures, delayed Hub admission and sample-free orange
 feedback. A pre-fix build fails the no-capture shortcut assertion.
+
+Run `python tests/test_overlay_color.py` for continuous rendered colour changes,
+mid-transition reversal/cancellation, custom palettes, equal elapsed times at
+different frame rates, and the native no-animation path. An optional baseline
+overlay source path checks that the old state snap fails the continuity assertion.
 
 Run `python tests/test_murmur.py`, `python tests/test_plugins.py` and
 `python tests/test_hub_integration.py` for the existing recording, transcription,
