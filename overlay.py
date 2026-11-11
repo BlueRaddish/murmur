@@ -429,6 +429,7 @@ class Overlay:
         if self.state == "idle":
             # Freeze the exact displayed shade, even if cancellation interrupts a blend.
             self.tint_state = "idle"
+            self.tint_key = None         # resuming the same state must retarget from this frozen shade
             return
         group = "recording" if self.state == "persistent" else self.state
         key = (group, self.colors[group])

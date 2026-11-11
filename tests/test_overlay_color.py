@@ -68,6 +68,19 @@ for recording_color in ("#e63c3c", "#24c875", "#283adf"):
     ov.close()
 print("red/green/blue: continuous switch, intermediate frames, reversals and frozen exit passed")
 
+# Re-entering the same target during its dismissal cannot resume an old clock
+# and jump ahead. It starts a new blend from the shade frozen on screen.
+ov, clock = fresh()
+for stamp in (0, .10, .20, .30):
+    tick(ov, clock, stamp, "arming" if stamp == 0 else None)
+tick(ov, clock, .30, "recording")
+shade = tick(ov, clock, .42)
+assert tick(ov, clock, .42, "idle") == shade
+assert tick(ov, clock, .50) == shade
+assert tick(ov, clock, .50, "recording") == shade
+assert tick(ov, clock, .54) != shade
+ov.close()
+
 
 # Timing is measured in seconds rather than number of frames.
 def at_midpoint(step):
