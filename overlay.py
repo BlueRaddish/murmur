@@ -171,6 +171,7 @@ class Overlay:
         self.tint = None
         self.tint_from = None
         self.tint_key = None
+        self.tint_blending = False
         self.tint_state = "idle"
         self.tint_t0 = self.t_last
         self.animate_colors = True
@@ -440,6 +441,7 @@ class Overlay:
         x = min(1.0, max(0.0, (now - self.tint_t0) / self.COLOR_SHIFT)) if self.animate_colors else 1.0
         ease = x * x * (3 - 2 * x)
         self.tint = self._lerp(self.tint_from, target, ease)
+        self.tint_blending = self.tint != target
         self.tint_state = self.state
 
     def _fill(self, img: Image.Image, mask: Image.Image, col) -> None:
@@ -628,7 +630,8 @@ class Overlay:
             # whisper - so keep one slot (core + mask + haze layer) and re-sweep only the pulse.
             key = (col, self.haze)
             slot = self._cache.get("fill")
-            static = self.level >= 1.0 and self.bands.max() == 0.0 and self.split == 0.0
+            static = (self.level >= 1.0 and self.bands.max() == 0.0 and self.split == 0.0
+                      and not self.tint_blending)  # transient shades must not retain a haze image each
             if static and slot is not None and slot[0] == key:
                 core, mask = slot[1].copy(), slot[2]
             else:

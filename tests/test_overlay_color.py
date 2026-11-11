@@ -81,6 +81,20 @@ assert tick(ov, clock, .50, "recording") == shade
 assert tick(ov, clock, .54) != shade
 ov.close()
 
+# Repeated interrupted blends must not retain a window-sized haze image for
+# every intermediate colour. Stable frames keep the existing reuse path.
+ov, clock = fresh()
+for stamp in (0, .10, .20, .30):
+    tick(ov, clock, stamp, "arming" if stamp == 0 else None)
+stamp = .30
+for n in range(40):
+    stamp += .03
+    tick(ov, clock, stamp, ("recording", "busy", "arming")[n % 3])
+    stamp += .03
+    tick(ov, clock, stamp)
+assert sum(isinstance(k, tuple) and k[0] == "haze" for k in ov._cache) <= 2
+ov.close()
+
 
 # Timing is measured in seconds rather than number of frames.
 def at_midpoint(step):
