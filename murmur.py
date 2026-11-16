@@ -869,7 +869,19 @@ class Murmur:
     def _chord_stop_resolve(self, gen, take) -> None:
         self.stop(chord_stop=(gen, take))
 
+    @staticmethod
+    def _held_key(key):
+        # pynput translates each edge using the modifiers/layout at that moment.
+        # Shift-up before A-up produces 'A' down and 'a' up for the same VK.
+        # Characters therefore cannot identify keys held across those edges.
+        if isinstance(key, keyboard.KeyCode) and key.vk is not None:
+            return keyboard.KeyCode.from_vk(key.vk)
+        return key
+
     def on_press(self, key) -> None:
+        key = self._held_key(key)
+        if key is None:                   # a failed translation has no key to track
+            return
         with self.ctl:
             self.held.add(key)
             down = self._chord_down()
@@ -884,6 +896,9 @@ class Murmur:
             self.chord_was_down = down
 
     def on_release(self, key) -> None:
+        key = self._held_key(key)
+        if key is None:
+            return
         with self.ctl:
             self.held.discard(key)
             down = self._chord_down()

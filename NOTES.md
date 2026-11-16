@@ -884,6 +884,17 @@ Environment facts (this laptop, 2026-08-20)
   user reported "no output" right after saving settings, which fits that; the log now also records
   duration and RMS on "nothing heard" so a dead mic is distinguishable from silence.
 
+Hotkey regression - 2026-11-16 (v1.2.5, local)
+- The shortcut guard added in v1.2.3 retained translated characters in `held`.
+  Releasing Shift before a letter yields different pynput KeyCodes ('A'/'a');
+  the stale character then blocked every future Ctrl+Win hold. Reproduced with
+  the old code. Track printable keys by VK instead, retaining named modifiers
+  and ignoring failed translations. Preserve the 300 ms delay and tap grammar.
+- `tests/test_chord_delay.py` checks modifier/layout character changes, distinct
+  keys sharing a character, unknown translations and repeated post-typing holds.
+  Windows checks also consume actual pynput backend translations without input
+  injection. Execution and local delivery evidence belong in the PARA worklog.
+
 Verified
 - tests/test_murmur.py (state machine + real tiny.en transcription of TTS audio).
 - Script and frozen exe both driven live with injected key events: pill shows recording /

@@ -13,7 +13,7 @@ os.environ["APPDATA"] = profile.name
 import numpy as np
 import murmur
 import overlay
-from pynput.keyboard import Key
+from pynput.keyboard import Key, KeyCode
 
 
 def fresh():
@@ -52,6 +52,56 @@ def fire(app, delay):
     app.timers = [t for t in app.timers if t[0] != delay]
     for _, fn, args in due:
         fn(*args)
+
+
+# A key's character can change before key-up: Shift/Ctrl lifted first, a
+# keyboard-layout change, or a dead-key translation. Track the physical key,
+# otherwise the shortcut guard treats the old character as permanently held.
+for pressed, released in (("A", "a"), ("!", "1"), ("\x03", "c"), ("a", "q")):
+    app = fresh()
+    edge(app, Key.shift)
+    edge(app, KeyCode.from_char(pressed, vk=65))
+    edge(app, Key.shift, False)
+    edge(app, KeyCode.from_char(released, vk=65), False)
+    assert app.held == set(), ("stale translated key", pressed, released, app.held)
+    for n in range(3):
+        chord(app, stamp=102 + n * 2)
+        fire(app, murmur.HOLD_S)
+        assert app.recording, (pressed, released, n)
+        chord(app, False, stamp=103 + n * 2)
+    assert app.calls == ["start", "stop"] * 3
+
+# Failed translations must not leave an unknown key held forever, and two
+# different physical keys with the same character must remain independent.
+app = fresh()
+edge(app, None)
+assert app.held == set()
+first, second = KeyCode.from_char("a", vk=65), KeyCode.from_char("a", vk=66)
+edge(app, first); edge(app, second); edge(app, first, False)
+chord(app); fire(app, murmur.HOLD_S)
+assert app.calls == []                 # the second real key still blocks capture
+edge(app, second, False); chord(app, False)
+chord(app, stamp=104); fire(app, murmur.HOLD_S)
+assert app.calls == ["start"]
+chord(app, False, stamp=105)
+
+if sys.platform == "win32":
+    # Exercise installed pynput's actual translator without installing a hook
+    # or injecting keys into the user's desktop.
+    native = murmur.keyboard.Listener()
+    for modifiers in ((True, False, False), (False, True, False)):
+        app = fresh()
+        with patch.object(native._translator, "_modifier_state", return_value=modifiers):
+            pressed = native._event_to_key(0x100, 65)
+        with patch.object(native._translator, "_modifier_state", return_value=(False, False, False)):
+            released = native._event_to_key(0x101, 65)
+        assert pressed.vk == released.vk == 65
+        edge(app, pressed); edge(app, released, False)
+        assert app.held == set(), (pressed, released, app.held)
+        chord(app); fire(app, murmur.HOLD_S)
+        assert app.recording
+        chord(app, False, stamp=101)
+print("translated key release, unknown keys and distinct physical keys recover correctly")
 
 
 # Real keyboard order: a window shortcut must make zero capture requests, even

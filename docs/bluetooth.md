@@ -12,6 +12,11 @@ opening a throwaway microphone stream. The pending indicator is steady orange;
 it does not animate a microphone waveform or use the custom transcription colour.
 The optional single trigger key keeps its existing gestures.
 
+The shortcut guard tracks non-modifier keys by virtual-key identity. A letter's
+translated character can change between press and release when Shift/Ctrl/Alt
+is released first or the keyboard layout changes. Those changes must not leave
+a phantom held key that blocks every later Ctrl+Win gesture.
+
 The indicator blends between state colours over 240 ms, starting from its
 current displayed shade if interrupted. Cancelling freezes that shade while
 the glow fades out. The moving transcription gradient follows the same shade,
@@ -53,6 +58,11 @@ capture and clocks, plus the production overlay renderer. It checks shortcut
 key orders and repeats, modifier-release cancellation, stale and competing
 timers, recovery, tap gestures, delayed Hub admission and sample-free orange
 feedback. A pre-fix build fails the no-capture shortcut assertion.
+The same suite checks character changes across key edges, failed translations,
+independent keys with identical characters and repeated holds after recovery.
+On Windows it also runs pynput's real translator with changing modifier states,
+without installing a hook or injecting desktop input. The 1.2.4 code fails the
+new stale-held-key assertion.
 
 Run `python tests/test_overlay_color.py` for continuous rendered colour changes,
 mid-transition reversal/cancellation, custom palettes, equal elapsed times at
