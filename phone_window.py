@@ -75,19 +75,25 @@ class PhoneWindow:
         threading.Thread(target=work,daemon=True).start()
 
     def use_pc(self):
-        if not self.available():
+        if not self.app.ctl.acquire(blocking=False):
             self.app.phone._status('Finish the current dictation before changing microphone.')
             return
-        import sys
-        module = sys.modules[type(self.app).__module__]
-        self.connection_generation += 1
-        self.connecting = False
-        self.result = None
-        self.app.phone.close()
-        self.app.recorder = module.Recorder(self.cfg.get('mic'))
-        self.cfg['phone_enabled'] = False
-        self.on_save(self.cfg)
-        self.app.phone._status('PC microphone selected')
+        try:
+            if not self.available():
+                self.app.phone._status('Finish the current dictation before changing microphone.')
+                return
+            import sys
+            module = sys.modules[type(self.app).__module__]
+            self.connection_generation += 1
+            self.connecting = False
+            self.result = None
+            self.app.phone.close()
+            self.app.recorder = module.Recorder(self.cfg.get('mic'))
+            self.cfg['phone_enabled'] = False
+            self.on_save(self.cfg)
+            self.app.phone._status('PC microphone selected')
+        finally:
+            self.app.ctl.release()
 
     def tick(self):
         if not self.window.winfo_exists():
@@ -96,17 +102,32 @@ class PhoneWindow:
             okay,value = self.result
             self.result = None
             self.connecting = False
-            if okay and self.available():
-                # Use the app's module, including when it was launched as __main__.
-                import sys
-                module = sys.modules[type(self.app).__module__]
-                self.app.recorder = module.PhoneRecorder(self.app.phone)
-                self.cfg['phone_enabled'] = True
+            import sys
+            module = sys.modules[type(self.app).__module__]
+            already_phone = (self.cfg.get('phone_enabled') and
+                isinstance(self.app.recorder,module.PhoneRecorder) and
+                self.app.recorder.companion is self.app.phone)
+            if okay and not self.app.phone.connected:
+                okay,value = False,self.app.phone.status
+            if okay and already_phone:
+                # Reconnection can race the phone's first Record press. There is
+                # no source change to make, so keep that live recording intact.
                 self.cfg['phone_address'] = value
                 self.on_save(self.cfg)
             elif okay:
-                self.app.phone.close()
-                self.app.phone._status('Finish the current dictation, then connect again')
+                acquired = self.app.ctl.acquire(blocking=False)
+                try:
+                    if acquired and self.available():
+                        self.app.recorder = module.PhoneRecorder(self.app.phone)
+                        self.cfg['phone_enabled'] = True
+                        self.cfg['phone_address'] = value
+                        self.on_save(self.cfg)
+                    else:
+                        self.app.phone.close()
+                        self.app.phone._status('Finish the current dictation, then connect again')
+                finally:
+                    if acquired:
+                        self.app.ctl.release()
             else:
                 self.app.phone._status(value)
         self.state.set(self.app.phone.status)

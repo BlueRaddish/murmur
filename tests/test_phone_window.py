@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 import tkinter as tk
 
 isolated=tempfile.TemporaryDirectory(prefix='murmur-phone-ui-')
@@ -15,6 +17,7 @@ import phone_window
 root=tk.Tk(); root.withdraw()
 app=murmur.Murmur.__new__(murmur.Murmur)
 app.phone=Companion(); app.recording=False; app.pending=0
+app.ctl=threading.RLock()
 cfg=dict(murmur.DEFAULTS)
 app.cfg=cfg; app.recorder=murmur.Recorder()
 saves=[]
@@ -37,6 +40,25 @@ assert not app.phone.connected and len(saves)==2
 app._capture_starting=True
 assert not panel.available(), 'Input switching was allowed during microphone startup'
 app._capture_starting=False
+
+# A real concurrent capture-control owner must prevent a source switch without
+# blocking Tk; a state check alone has a check/use race here.
+app.phone.connected=True; app.recorder=murmur.PhoneRecorder(app.phone); cfg['phone_enabled']=True
+held=threading.Event(); release=threading.Event()
+def hold_control():
+    with app.ctl:
+        held.set(); release.wait(3)
+owner=threading.Thread(target=hold_control); owner.start(); assert held.wait(1)
+before=time.monotonic(); panel.use_pc()
+assert time.monotonic()-before<.2 and cfg['phone_enabled']
+release.set(); owner.join(1); assert not owner.is_alive()
+
+# A reconnect result must keep the same live phone recorder, not disconnect the
+# first phone-button take merely because it started before the next UI tick.
+active_recorder=app.recorder; app.recording=True
+panel.result=(True,'AA:BB:CC:DD:EE:FF'); panel.tick()
+assert app.phone.connected and app.recorder is active_recorder and cfg['phone_enabled']
+app.recording=False; panel.use_pc(); panel.tick()
 
 panel.window.withdraw(); root.update(); assert not panel.window.winfo_ismapped()
 panel.window.deiconify(); root.update(); assert panel.window.winfo_ismapped()
