@@ -1,0 +1,180 @@
+"""Run directly. Real stream framing + recorder transitions; optional local TTS decode.
+
+The stream peer below is not a physical Bluetooth/Android microphone test.
+"""
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+import wave
+
+isolated = tempfile.TemporaryDirectory(prefix='murmur-phone-check-')
+os.environ['APPDATA'] = isolated.name
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import numpy as np
+import murmur
+from phone_input import Companion
+from phone_protocol import CONTROL,PCM,MAX_FRAME,Writer,read_frame,control
+
+def eventually(predicate,seconds=5):
+    deadline=time.monotonic()+seconds
+    while not predicate() and time.monotonic()<deadline:
+        time.sleep(.01)
+    assert predicate(), 'Timed out waiting for expected state'
+
+class Fragmented:
+    def __init__(self,data): self.data=data
+    def recv(self,n):
+        result,self.data=self.data[:min(n,2)],self.data[min(n,2):]
+        return result
+
+payload=b'{"op":"hello"}'
+assert control(read_frame(Fragmented(struct.pack('!IB',len(payload)+1,CONTROL)+payload))[1])['op']=='hello'
+for bad in (struct.pack('!I',0),struct.pack('!I',MAX_FRAME+1),struct.pack('!IB',1,77),b'\0\0'):
+    try: read_frame(Fragmented(bad))
+    except (ValueError,EOFError): pass
+    else: raise AssertionError('Malformed frame was accepted')
+
+class SocketPeer:
+    def __init__(self,pcm=None):
+        self.pc,self.phone=socket.socketpair()
+        self.pc.settimeout(8); self.phone.settimeout(8)
+        self.writer=Writer(self.phone)
+        self.allow_end=threading.Event(); self.allow_end.set()
+        self.sessions=[]; self.errors=[]
+        self.pcm=pcm if pcm is not None else np.arange(1000,dtype=np.int16).tobytes()
+        self.closed=False
+        self.thread=threading.Thread(target=self.run,daemon=True); self.thread.start()
+    def connect(self,address): pass
+    def recv(self,n): return self.pc.recv(n)
+    def sendall(self,data): self.pc.sendall(data)
+    def close(self):
+        self.closed=True
+        for s in (self.pc,self.phone):
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            s.close()
+    def run(self):
+        try:
+            self.writer.command('hello',version=1,rate=16000,format='s16le-mono')
+            assert control(read_frame(self.phone)[1])['op']=='hello_ack'
+            while True:
+                kind,data=read_frame(self.phone); message=control(data)
+                op=message['op']
+                if op=='ping': self.writer.command('pong')
+                elif op=='start':
+                    token=uuid.UUID(message['id']); self.sessions.append(token)
+                    self.writer.command('started',id=str(token))
+                    if len(self.sessions)>1:
+                        self.writer.send(PCM,self.sessions[-2].bytes+b'\xff\x7f'*17)
+                    split=(len(self.pcm)//4)*2
+                    for i in range(0,split,640): self.writer.send(PCM,token.bytes+self.pcm[i:min(i+640,split)])
+                elif op=='stop':
+                    assert self.allow_end.wait(5)
+                    token=uuid.UUID(message['id'])
+                    split=(len(self.pcm)//4)*2
+                    for i in range(split,len(self.pcm),640): self.writer.send(PCM,token.bytes+self.pcm[i:i+640])
+                    self.writer.command('ended',id=str(token))
+                elif op not in ('state','complete'): raise AssertionError(op)
+        except (EOFError,OSError):
+            pass
+        except Exception as exc:
+            self.errors.append(repr(exc))
+
+def app_for(bridge):
+    app=murmur.Murmur.__new__(murmur.Murmur)
+    app.cfg=dict(murmur.DEFAULTS,phone_enabled=True,streaming=False)
+    app.phone=bridge; bridge.on_action=app._phone_action; bridge.on_lost=app._phone_lost
+    app.recorder=murmur.PhoneRecorder(bridge)
+    app.ctl=threading.RLock(); app.lock=threading.Lock()
+    app.recording=app.persistent=False; app.pending=0; app.take=None
+    app._preparing=None; app.chord_arming=None; app.chord_stop_take=None
+    app.plugins=None; app.voice_epoch=0; app.state='idle'
+    app.on_state=lambda state:None
+    app.on_text=lambda text:None
+    app.texts=[]; app.audio_seen=[]
+    app.typist=type('Sink',(),{'type':lambda _,text:app.texts.append(text)})()
+    def transcribe(audio,prev=''):
+        app.audio_seen.append(audio.copy()); return 'Stream fixture sentence.'
+    app.transcribe=transcribe
+    return app
+
+peer=SocketPeer(); bridge=Companion(); bridge.connect('fixture',lambda:peer)
+app=app_for(bridge)
+try:
+    app.start(True); assert app.recording
+    eventually(lambda:app.recorder.total==500)
+    peer.allow_end.clear()
+    before=time.monotonic(); app.stop()
+    assert time.monotonic()-before<.2,'Network stop blocked the caller / keyboard hook'
+    assert not app.recording and app._remote_finishing
+    app.start(True); assert not app.recording,'A new take overlapped tail draining'
+    peer.allow_end.set(); eventually(lambda:app.pending==0)
+    expected=np.arange(1000,dtype=np.int16).astype(np.float32)/32768
+    assert len(app.audio_seen)==1 and np.array_equal(app.audio_seen[0],expected),'Stop lost tail PCM'
+    assert getattr(app.recorder,'_lease',None) is None
+    app.start(True); eventually(lambda:app.recorder.total==500)
+    app.stop(); eventually(lambda:app.pending==0)
+    assert len(app.audio_seen)==2 and np.array_equal(app.audio_seen[-1],expected),'Stale session audio leaked'
+    app.start(True); app.discard(); eventually(lambda:app.pending==0)
+    assert len(app.texts)==2,'Discard finalized a transcript'
+    app.start(True); peer.close()
+    eventually(lambda:not app.recording and app.pending==0)
+    assert not bridge.connected and len(app.texts)==2
+    assert getattr(app.recorder,'_lease',None) is None,'Disconnect retained capture lease'
+    assert not peer.errors,peer.errors
+finally:
+    bridge.close(); peer.close()
+
+new_peer=SocketPeer(); bridge.connect('fixture',lambda:new_peer)
+generation=bridge.generation
+bridge._lost(generation-1,'stale failure')
+assert bridge.connected,'An old connection failure closed the new connection'
+bridge.close(); new_peer.close()
+
+bad_peer=SocketPeer(); bad_bridge=Companion()
+# A real framed peer with the wrong rate must fail handshake.
+bad_peer.close()
+a,b=socket.socketpair()
+Writer(b).command('hello',version=1,rate=48000,format='s16le-mono')
+class Bad:
+    connect=lambda self,address:None
+    recv=lambda self,n:a.recv(n)
+    sendall=lambda self,data:a.sendall(data)
+    close=lambda self:a.close()
+try:
+    try: bad_bridge.connect('fixture',Bad)
+    except ValueError: pass
+    else: raise AssertionError('Wrong audio format was accepted')
+    assert not bad_bridge.connected
+finally: a.close(); b.close()
+
+result={'fragmentation_and_bad_frames':True,'tail_drain':True,'nonblocking_stop':True,'stale_audio_and_connection':True,'discard_and_disconnect':True,'capture_lease_released':True,'real_bluetooth':False}
+if '--speech' in sys.argv:
+    wav=Path(isolated.name)/'speech.wav'
+    ps=Path(isolated.name)/'speech.ps1'
+    ps.write_text("Add-Type -AssemblyName System.Speech\n$s=New-Object System.Speech.Synthesis.SpeechSynthesizer\n$s.SetOutputToWaveFile('"+str(wav).replace("'","''")+"')\n$s.Speak('please rebase the branch onto main and run the tests')\n$s.Dispose()\n")
+    subprocess.run(['powershell','-NoProfile','-File',str(ps)],check=True,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    with wave.open(str(wav)) as source:
+        pcm=np.frombuffer(source.readframes(source.getnframes()),dtype='<i2').astype(np.float32)/32768
+        pcm=murmur.resample(pcm,source.getframerate(),16000)
+    wire_pcm=(np.clip(pcm,-1,1)*32767).astype('<i2').tobytes()
+    app=murmur.Murmur(dict(murmur.DEFAULTS,model='tiny.en',phone_enabled=True,streaming=False),'rebase, main')
+    peer=SocketPeer(wire_pcm)
+    app.phone.connect('fixture',lambda:peer)
+    texts=[]; app.typist=type('Sink',(),{'type':lambda _,text:texts.append(text)})()
+    try:
+        app.start(True); assert app.recording
+        app.stop(); eventually(lambda:app.pending==0,40)
+        assert texts and 'rebase' in texts[0].lower() and 'main' in texts[0].lower(),texts
+        result['local_tts_through_phone_framing_to_whisper']=texts[0]
+    finally: app.quit(); peer.close()
+
+print(json.dumps(result))

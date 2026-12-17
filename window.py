@@ -2592,6 +2592,9 @@ class AppWindow:
         self.v_mic = tk.StringVar(value=sel or names[0])
         self._combo(self.r_mic, self.v_mic, names, self._set_mic)
 
+        r_phone = _Row(self, g, "Android phone", "Use the phone's built-in microphone over Bluetooth")
+        _Btn(self, r_phone.right, "Set up…", self._open_phone).f.pack(side="right")
+
         self.r_model = _Row(self, g, "Model", "Bigger is slower and more accurate · applies after restart")
         self.v_model = tk.StringVar(value=self.cfg.get("model", MODELS[0]))
         self._combo(self.r_model, self.v_model, MODELS, self._set_model, font=self.mf["mono"])
@@ -2600,6 +2603,17 @@ class AppWindow:
         self.e_lang = self._entry(self.r_lang.right, self.cfg.get("language") or "", 6,
                                   self.F["body"], self._set_lang, w=W_FIELD, placeholder="auto")
         self.e_lang.master.pack(side="right")
+
+    def _open_phone(self):
+        app = self.get_app()
+        if app is None:
+            return
+        from phone_window import PhoneWindow
+        panel = getattr(app, "phone_window", None)
+        if panel is None or not panel.window.winfo_exists():
+            panel = app.phone_window = PhoneWindow(self.root, app, self.cfg, self.on_save)
+        panel.window.deiconify()
+        panel.window.lift()
 
     def _history_group(self, parent) -> None:
         g = self._group(parent, "History")

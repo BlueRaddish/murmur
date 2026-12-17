@@ -1,0 +1,6 @@
+<resources>
+    <color name="canvas">#F5F7F6</color><color name="paper">#FFFFFF</color><color name="ink">#17241E</color><color name="muted">#53655B</color><color name="accent">#287B51</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item><item name="android:colorAccent">@color/accent</item><item name="android:windowLightStatusBar">true</item><item name="android:statusBarColor">@color/canvas</item><item name="android:navigationBarColor">@color/canvas</item><item name="android:windowLightNavigationBar">true</item><item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

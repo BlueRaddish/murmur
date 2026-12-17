@@ -1,0 +1,209 @@
+package io.github.blueraddish.murmurmic;
+
+import android.app.*;
+import android.bluetooth.*;
+import android.content.*;
+import android.content.pm.ServiceInfo;
+import android.media.*;
+import android.os.*;
+import org.json.JSONObject;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.*;
+
+public class MicService extends Service {
+    static volatile MicService instance;
+    static volatile String status="Bluetooth link is off";
+    static volatile boolean linked=false,recording=false;
+    static volatile float level=0;
+    static volatile String problem="";
+    final Object gate=new Object();
+    final ExecutorService actions=Executors.newSingleThreadExecutor();
+    final ScheduledExecutorService watchdog=Executors.newSingleThreadScheduledExecutor();
+    volatile boolean running;
+    volatile BluetoothServerSocket server;
+    volatile BluetoothSocket peer;
+    volatile Wire wire;
+    volatile long lastPc;
+    volatile AudioRecord audio;
+    volatile String takeId;
+    volatile Thread captureThread;
+    String allowedPc;
+
+    @Override public void onCreate() {
+        super.onCreate(); instance=this;
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel("link","Phone microphone",NotificationManager.IMPORTANCE_LOW));
+    }
+    @Override public int onStartCommand(Intent intent,int flags,int startId) {
+        String action=intent==null?"":intent.getAction();
+        if("off".equals(action)) { problem=""; stopSelf(); return START_NOT_STICKY; }
+        if("stop".equals(action)) { if(running) request(false); else stopSelf(); return START_NOT_STICKY; }
+        if(!running) {
+            allowedPc=intent==null?null:intent.getStringExtra("pc");
+            if(allowedPc==null || !BluetoothAdapter.checkBluetoothAddress(allowedPc)) { stopSelf(); return START_NOT_STICKY; }
+            int types=ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+            if(Build.VERSION.SDK_INT>=30) types|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            startForeground(31,notification("Waiting for PC"),types);
+            running=true; problem="";
+            new Thread(this::serve,"murmur-bluetooth").start();
+            watchdog.scheduleAtFixedRate(()->{
+                if(peer!=null && SystemClock.elapsedRealtime()-lastPc>15000) disconnect("PC stopped responding; microphone stopped");
+            },3,3,TimeUnit.SECONDS);
+        }
+        return START_NOT_STICKY;
+    }
+    Notification notification(String text) {
+        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent off=PendingIntent.getService(this,1,new Intent(this,MicService.class).setAction("off"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder builder=new Notification.Builder(this,"link").setSmallIcon(R.drawable.murmur_mark).setContentTitle("Murmur Mic").setContentText(text).setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Disconnect",off).build());
+        if(recording) {
+            PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,MicService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+            builder.addAction(new Notification.Action.Builder(null,"Stop recording",stop).build());
+        }
+        return builder.build();
+    }
+    void update(String text) {
+        status=text;
+        if(running) getSystemService(NotificationManager.class).notify(31,notification(text));
+    }
+    void serve() {
+        try {
+            BluetoothAdapter adapter=getSystemService(BluetoothManager.class).getAdapter();
+            if(adapter==null || !adapter.isEnabled()) throw new Exception("Turn Bluetooth on, then enable the link again");
+            server=adapter.listenUsingRfcommWithServiceRecord("Murmur Mic",Wire.SERVICE);
+            while(running) {
+                update("Ready — connect from Murmur on your PC");
+                BluetoothSocket socket=server.accept();
+                BluetoothDevice remote=socket.getRemoteDevice();
+                if(!allowedPc.equalsIgnoreCase(remote.getAddress()) || remote.getBondState()!=BluetoothDevice.BOND_BONDED) { socket.close(); continue; }
+                peer=socket;
+                try {
+                    Wire channel=new Wire(socket.getInputStream(),socket.getOutputStream()); wire=channel;
+                    lastPc=SystemClock.elapsedRealtime();
+                    channel.command("hello","version",1,"rate",16000,"format","s16le-mono");
+                    Wire.Frame hello=channel.read();
+                    if(hello.kind!=Wire.CONTROL) throw new Exception("Invalid PC handshake");
+                    JSONObject response=new JSONObject(new String(hello.data,StandardCharsets.UTF_8));
+                    if(!"hello_ack".equals(response.optString("op")) || response.optInt("version")!=1) throw new Exception("Update the Murmur desktop companion");
+                    linked=true; problem=""; update("Connected — phone microphone is off");
+                    while(running && peer==socket) {
+                        Wire.Frame frame=channel.read();
+                        if(frame.kind!=Wire.CONTROL) throw new Exception("Unexpected PC audio packet");
+                        JSONObject message=new JSONObject(new String(frame.data,StandardCharsets.UTF_8));
+                        lastPc=SystemClock.elapsedRealtime();
+                        String op=message.getString("op");
+                        if("ping".equals(op)) channel.command("pong");
+                        else if("start".equals(op)) startCapture(channel,message.getString("id"));
+                        else if("stop".equals(op)) {
+                            if(message.optString("id").equals(takeId)) stopCapture();
+                        } else if("state".equals(op)) {
+                            String state=message.optString("state");
+                            if("error".equals(state)) { problem=message.optString("message","PC could not start recording"); update(problem); }
+                            else if(!recording) update("select_phone".equals(state)?"Select the phone microphone in Murmur on your PC":"busy".equals(state)?"Transcribing on PC…":"Connected — phone microphone is off");
+                        } else if("complete".equals(op)) { if(!recording) update("Transcribed on PC — ready for another take"); }
+                        else throw new Exception("Unknown PC command");
+                    }
+                } catch(Exception error) {
+                    if(running) { problem="Bluetooth interrupted; the current recording was cancelled"; }
+                } finally {
+                    linked=false; wire=null; stopCapture();
+                    Thread finishing=captureThread;
+                    if(finishing!=null) try { finishing.join(2000); } catch(InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                    try { socket.close(); } catch(Exception ignored) {}
+                    if(peer==socket) peer=null;
+                }
+            }
+        } catch(Exception error) {
+            if(running) { problem=error.getMessage(); update(problem==null?"Bluetooth unavailable":problem); }
+            stopSelf();
+        }
+    }
+    public void request(boolean start) {
+        if(!running || actions.isShutdown()) return;
+        try { actions.execute(()->{
+            Wire channel=wire;
+            if(!linked || channel==null) return;
+            try { channel.command(start?"request_start":"request_stop"); }
+            catch(Exception error) { disconnect("Bluetooth interrupted; microphone stopped"); }
+        }); } catch(RejectedExecutionException ignored) { /* Link was disabled during the tap. */ }
+    }
+    void startCapture(Wire channel,String id) throws Exception {
+        UUID.fromString(id);
+        synchronized(gate) {
+            if(captureThread!=null && captureThread.isAlive()) { channel.command("error","id",id,"message","Previous recording is still stopping"); return; }
+            takeId=id; recording=true;
+            captureThread=new Thread(()->capture(channel,id),"murmur-microphone"); captureThread.start();
+        }
+    }
+    void capture(Wire channel,String id) {
+        AudioRecord recorder=null;
+        PowerManager.WakeLock wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MurmurMic:recording");
+        try {
+            wake.acquire(31*60*1000L);
+            int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+            if(min<=0) throw new Exception("This phone cannot record 16 kHz audio");
+            recorder=new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC).setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()).setBufferSizeInBytes(Math.max(min*2,6400)).build();
+            AudioDeviceInfo builtin=null;
+            for(AudioDeviceInfo device:getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_INPUTS)) if(device.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC) { builtin=device; break; }
+            if(builtin==null || !recorder.setPreferredDevice(builtin)) throw new Exception("Phone built-in microphone is unavailable");
+            synchronized(gate) {
+                if(!recording || wire!=channel || !id.equals(takeId)) return;
+                audio=recorder; recorder.startRecording();
+            }
+            channel.command("started","id",id); update("Recording — tap Stop when finished");
+            short[] samples=new short[320];
+            UUID token=UUID.fromString(id);
+            long total=0;
+            while(recording && wire==channel && id.equals(takeId)) {
+                int read=recorder.read(samples,0,samples.length,AudioRecord.READ_BLOCKING);
+                if(read<0) { if(!recording) break; throw new Exception("Microphone read failed: "+read); }
+                if(read==0) continue;
+                AudioDeviceInfo routed=recorder.getRoutedDevice();
+                if(routed!=null && routed.getType()!=AudioDeviceInfo.TYPE_BUILTIN_MIC) throw new Exception("Microphone route changed; recording stopped");
+                total+=read;
+                if(total>16000L*1800) throw new Exception("30-minute take limit reached");
+                ByteBuffer packet=ByteBuffer.allocate(16+read*2).order(ByteOrder.BIG_ENDIAN);
+                packet.putLong(token.getMostSignificantBits()).putLong(token.getLeastSignificantBits());
+                packet.order(ByteOrder.LITTLE_ENDIAN);
+                double sum=0;
+                for(int i=0;i<read;i++) { packet.putShort(samples[i]); double v=samples[i]/32768.0; sum+=v*v; }
+                level=(float)Math.sqrt(sum/read);
+                channel.send(Wire.PCM,packet.array());
+            }
+        } catch(Exception error) {
+            problem=error.getMessage()==null?"Microphone failed":error.getMessage();
+            try { channel.command("error","id",id,"message",problem); } catch(Exception ignored) {}
+        } finally {
+            synchronized(gate) {
+                if(recorder!=null) { try { recorder.stop(); } catch(Exception ignored) {} recorder.release(); }
+                if(audio==recorder) audio=null;
+                recording=false; level=0;
+            }
+            if(wake.isHeld()) wake.release();
+            try { channel.command("ended","id",id); } catch(Exception ignored) {}
+            if(linked) update("Connected — phone microphone is off");
+        }
+    }
+    void stopCapture() {
+        synchronized(gate) {
+            recording=false;
+            AudioRecord recorder=audio;
+            if(recorder!=null) try { recorder.stop(); } catch(Exception ignored) {}
+        }
+    }
+    void disconnect(String reason) {
+        problem=reason; linked=false; stopCapture();
+        BluetoothSocket socket=peer;
+        if(socket!=null) try { socket.close(); } catch(Exception ignored) {}
+    }
+    @Override public void onDestroy() {
+        running=false; disconnect(problem); wire=null;
+        try { if(server!=null) server.close(); } catch(Exception ignored) {}
+        watchdog.shutdownNow(); actions.shutdownNow();
+        instance=null; status="Bluetooth link is off";
+        super.onDestroy();
+    }
+    @Override public IBinder onBind(Intent intent) { return null; }
+}

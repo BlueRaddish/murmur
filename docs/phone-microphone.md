@@ -1,0 +1,99 @@
+# Android phone microphone over Bluetooth
+
+This local feature branch is based on d6e7190, retaining the installed hotkey,
+colour, resource and private Hub integration fixes. It adds a native Android
+companion and an opt-in phone capture path in Murmur. No cloud service or virtual
+audio driver is involved. The phone's built-in mic is explicitly requested;
+unavailable or changed routes fail rather than silently selecting a headset.
+
+The primary loop is pair in OS settings → choose the approved PC in Murmur Mic
+and enable its link → select the phone in Murmur's Phone microphone panel and
+connect → tap Record / Stop on the phone, or use the existing PC gestures →
+audio is decoded by Murmur and typed into the focused PC app. Confirm focus in
+the intended PC app before dictating. Phone recording has the same transcription
+and streaming behavior as local capture. The PC reports transcription state to
+the phone; a returned completion means transcription completed, not that an
+external application accepted a paste.
+
+The desktop panel is reachable from the tray and Settings → Listening → Android
+phone. Connect & use phone changes input only after a successful handshake and
+while no dictation is pending. Use PC microphone cancels a pending connection
+and explicitly restores the existing local device. Closing the panel keeps the
+link; quitting Murmur ends it. A lost link cancels the active take and releases
+the capture lease. Already committed streaming text cannot be retracted.
+
+The phone uses a user-started foreground service with a persistent notification.
+Its built-in microphone stays off while waiting. A screen-off connection can
+continue after the user enables the service while the activity is visible.
+Permission denial, Bluetooth off, missing pairs, route changes and interrupted
+connections are shown in the app. Disabling the link or stopping from its
+notification closes sockets and stops audio. No reboot autostart is installed.
+
+## Transport
+
+The phone advertises one secure RFCOMM service UUID
+`c8a8b041-48ae-45bf-bd8b-7fd5e0e045f1`. The PC connects by service UUID and a
+selected paired address. Both sides require OS pairing; the PC additionally
+requires authenticated, encrypted RFCOMM and the phone rejects other peers.
+No TCP listener, LAN/Wi-Fi fallback or Internet permission is included.
+
+Frames: four-byte unsigned big-endian length including a one-byte type, then
+payload. Maximum length65536; type1 = UTF-8 JSON object with `op`, type2 =
+16-byte UUID followed by mono signed little-endian16-bit PCM at16000Hz.
+Each recording receives a fresh UUID; stale audio, end markers and callbacks
+from previous sessions/connections cannot become the next take. Audio is sent
+in320-sample packets with bounded transport buffers. Both peers cap a take
+at30minutes. Murmur's existing committed-audio release keeps streaming storage
+bounded; nonstreaming takes can retain up to roughly115MiB of float PCM.
+
+The PC pings every3seconds. Socket I/O timeouts and phone watchdog prevent a
+silent link from leaving capture running. Desktop stop drains through the
+phone's ended marker off the keyboard-hook thread; new capture is blocked until
+that drain completes. Discard drains but does not finalize the transcription.
+No microphone audio is persisted by the companion itself.
+
+`SOCKADDR_BTH` is packed to30bytes as required by Microsoft's `ws2bth.h`.
+Device enumeration uses BluetoothApis without active discovery or automatic
+pairing. Empty lists instruct the user to pair in settings.
+
+## Build and verification
+
+Desktop: `python tests/test_phone_input.py`; existing
+`python tests/test_murmur.py`, `tests/test_chord_delay.py`,
+`tests/test_plugins.py`, `tests/test_hub_integration.py`, `tests/test_window.py`
+and `tests/test_ui_rules.py` preserve the consuming behavior. `build.ps1`
+builds the frozen application and installer in this worktree only.
+
+Android: `android/gradlew.bat --no-daemon --offline assembleDebug` with the
+existing Android SDK36, Java17 and Gradle8.14.3 / Android Gradle Plugin8.13.0.
+The app has no downloaded runtime dependencies. Minimum API29, target35.
+APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+`assembleDebugAndroidTest` builds the custom `LinkChecks` instrumentation runner.
+On an owned Android emulator with host audio disabled, grant the app permissions
+and run `adb -s emulator-SERIAL shell am instrument -w
+io.github.blueraddish.murmurmic.test/io.github.blueraddish.murmurmic.LinkChecks`.
+The runner rejects physical devices. It exercises the real foreground service,
+secure listener creation, an emulated AudioRecord capture through the actual Java
+framer, stop/release and late notification/tap cleanup. Its in-process audio
+fixture does not establish a Bluetooth radio connection. A successful runner must
+return `passed=true`, not merely an ADB exit code of zero.
+
+Automated stream fixtures validate framing, tail draining, stale IDs, rapid
+start/stop, disconnect recovery and lease cleanup. They are stream-level
+substitutes for Bluetooth. Actual native RFCOMM socket creation and paired-device
+enumeration can run on this PC. Android emulator UI checks cannot establish a
+real phone's Bluetooth, microphone route or screen-off reliability. Those require
+the physical phone, OS pairing and a cooperative spoken sentence.
+
+Physical acceptance: after install, grant requested permissions, pair, choose
+the PC and connect. In a scratch PC text field, record one sentence, stop and
+confirm exact text. Repeat using Ctrl+Win, then a phone-button take. Turn off
+the phone link mid-take: microphone must stop and no final tail may be pasted.
+Reconnect, record again and check a screen-off take. Check that local capture
+still works after choosing Use PC microphone. Report every unperformed step.
+
+Sources: [Android RFCOMM](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices),
+[Android foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types),
+[Windows connect by service UUID](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-connect),
+[Windows Bluetooth socket options](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket-options).

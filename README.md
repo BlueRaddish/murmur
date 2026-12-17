@@ -9,6 +9,19 @@ on your own CPU; dictation audio stays on the machine. And **no language model "
 your words** - `rebase`, `tmux`, `GDScript` come out as you said them. A `vocab.txt` of
 your own terms is handed to Whisper as a prompt so it prefers those spellings.
 
+## Phone microphone (local preview)
+
+The Android **Murmur Mic** companion sends its built-in microphone audio to
+Murmur over paired, encrypted Bluetooth. Transcription still runs on the PC.
+Pair the devices, choose the PC in the phone app and enable its link, then open
+**Settings → Listening → Android phone → Set up…** on the PC and connect.
+Record from the phone or use the existing Ctrl+Win gestures. **Use PC microphone**
+in the setup panel restores local capture.
+
+Build, protocol and verification details: [Phone microphone](docs/phone-microphone.md).
+This preview has local stream/recognizer and Android emulator checks; actual
+phone Bluetooth and screen-off acceptance still require the physical device.
+
 ## Why not the others
 
 | | murmur | Win+H voice typing | cloud AI dictation (Wispr Flow etc.) | raw Whisper (CLI / whisper.cpp) |

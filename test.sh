@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 python tests/test_murmur.py
+python tests/test_phone_input.py --speech
 python tests/test_chord_delay.py
 python tests/test_overlay_color.py
 python tests/test_memory.py

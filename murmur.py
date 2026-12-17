@@ -119,6 +119,7 @@ DEFAULTS = {"model": "base.en", "device": "cpu", "language": None, "mic": None, 
             "vault_path": None, "vault_exclude": [], "vault_ack": False}
 from plugins import DEFAULTS as PLUGIN_DEFAULTS
 DEFAULTS.update(PLUGIN_DEFAULTS)
+DEFAULTS.update({"phone_enabled": False, "phone_address": ""})
 
 
 def since_launch() -> str:
@@ -469,6 +470,43 @@ class Recorder:
         return self._join(chunks, total - base), base
 
 
+class PhoneRecorder(Recorder):
+    """Keeps Recorder's streaming/sample lifecycle while the phone owns capture."""
+    async_stop = True
+
+    def __init__(self, companion):
+        super().__init__(None)
+        self.companion = companion
+
+    def _start_stream(self):
+        with self._lock:
+            self._chunks = []
+            self.total = self.dropped = 0
+        self.level = 0.0
+        self.recent = np.zeros_like(self.recent)
+        self.companion.begin(self._phone_pcm)
+
+    def _phone_pcm(self, data):
+        if self.total + len(data)//2 > SAMPLE_RATE*1800:
+            raise ValueError("Phone take exceeded 30 minutes")
+        mono = np.frombuffer(data, dtype="<i2").astype(np.float32)/32768.0
+        self._cb(mono[:, None])
+
+    def stop(self):
+        try:
+            self.companion.finish()
+            with self._lock:
+                chunks, total, base = list(self._chunks), self.total, self.dropped
+            return self._join(chunks, total-base), base
+        finally:
+            self.level = 0.0
+            self.recent = np.zeros_like(self.recent)
+            lease = getattr(self, "_lease", None)
+            if lease is not None:
+                lease.release()
+                self._lease = None
+
+
 class Typist:
     """Puts the text on the clipboard and pastes it into the focused window (reliable for
     unicode, instant for long text). The text stays on the clipboard afterwards, so it can
@@ -558,7 +596,11 @@ class Murmur:
         self.language = cfg["language"] or ("en" if cfg["model"].endswith(".en") else None)
         self.warm_up()
         log(f"model ready  {since_launch()}")
-        self.recorder = Recorder(cfg["mic"])
+        from phone_input import Companion
+        self.phone = Companion()
+        self.phone.on_action = self._phone_action
+        self.phone.on_lost = self._phone_lost
+        self.recorder = PhoneRecorder(self.phone) if cfg.get("phone_enabled") else Recorder(cfg["mic"])
         self.typist = Typist()
         self.on_state = on_state or (lambda s: None)
         self.on_text = on_text or (lambda t: None)   # history hook
@@ -602,6 +644,9 @@ class Murmur:
             state = "arming"              # an older decode must not hide the pending capture indicator
         self.state = state
         self.on_state(state)
+        phone = getattr(self, "phone", None)
+        if phone is not None and self.cfg.get("phone_enabled"):
+            phone.notify("state", state=state)
 
     @staticmethod
     def load_model(WhisperModel, name: str, device: str, compute: str):
@@ -692,14 +737,23 @@ class Murmur:
             self._set("busy" if self.pending else "idle")
 
     def _record_locked(self, persistent, delivery) -> None:
+        if getattr(self, "_remote_finishing", False):
+            log("phone: waiting for the previous recording to finish")
+            return
+        self._capture_starting = True
         try:
             self.recorder.start()
         except Exception as e:  # mic unplugged, device busy: stay idle, keep the listener alive
+            self._capture_starting = False
             self.persistent = False
             self._set("busy" if self.pending else "idle")
             log(f"mic error: {e}")
+            phone = getattr(self, "phone", None)
+            if phone is not None and self.cfg.get("phone_enabled"):
+                phone.notify("state", state="error", message=str(e)[:300])
             return
         self.recording = True
+        self._capture_starting = False
         self.persistent = persistent
         self.take = Take()
         self.take.voice_epoch = getattr(self, "voice_epoch", 0)
@@ -725,6 +779,9 @@ class Murmur:
             if not self.recording:
                 return
             self._cancel_chord_stop_locked()
+            if getattr(self.recorder, "async_stop", False):
+                self._detach_remote_locked(discard=False)
+                return
             self.recording = self.persistent = False
             audio, base = self.recorder.stop()
             self.pending += 1
@@ -753,12 +810,64 @@ class Murmur:
     def _discard_locked(self) -> None:
         """Caller owns ctl; shared by gesture cancellation and plugin mic handoff."""
         self._cancel_chord_stop_locked()
+        if getattr(self.recorder, "async_stop", False):
+            self._detach_remote_locked(discard=True)
+            return
         self.recording = self.persistent = False
         self.recorder.stop()
         take, self.take = self.take, None
         take.active = False
         log("[discard]")
         self._set("idle")
+
+    def _detach_remote_locked(self, discard):
+        self.recording = self.persistent = False
+        take, self.take = self.take, None
+        take.active = False
+        self._remote_finishing = True
+        self.pending += 1
+        self._set("busy")
+        threading.Thread(target=self._finish_remote_take, args=(take, discard), daemon=True).start()
+
+    def _finish_remote_take(self, take, discard):
+        delivered = False
+        try:
+            audio, base = self.recorder.stop()
+            take.base = base
+            take.done.wait()  # an old streaming pass must not trim the next phone take
+            with self.recorder._lock:
+                self.recorder._chunks = []
+            with self.ctl:
+                self._remote_finishing = False
+            if not discard:
+                delivered = True
+                self.handle(audio, take)
+        except Exception as exc:
+            log(f"phone take cancelled: {exc}")
+        finally:
+            if not delivered:
+                take.done.wait()
+                with self.ctl:
+                    self._remote_finishing = False
+                    self.pending -= 1
+                    self._set("busy" if self.pending else "idle")
+
+    def _phone_action(self, action):
+        if not self.cfg.get("phone_enabled"):
+            try:
+                self.phone.send("state", state="select_phone")
+            except Exception:
+                pass
+            return
+        if action == "request_start":
+            self.start(persistent=True)
+        elif action == "request_stop":
+            self.stop()
+
+    def _phone_lost(self):
+        with self.ctl:
+            if self.phone.error and self.recording and getattr(self.recorder, "async_stop", False):
+                self._discard_locked()
 
     def triple_tap(self) -> None:
         plugins = getattr(self, "plugins", None)
@@ -1158,8 +1267,14 @@ class Murmur:
         self.listener.start()
 
     def quit(self) -> None:
+        phone = getattr(self, "phone", None)
+        if phone is not None:
+            phone.close()  # cancel a start handshake before waiting for the control lock
         with self.ctl:
             self._cancel_preparing_locked()
+            if phone is not None:
+                if self.recording and getattr(self.recorder, "async_stop", False):
+                    self._discard_locked()
         if self.listener:
             self.listener.stop()
 
@@ -1240,6 +1355,9 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
         overlay.post(state)
 
     def on_text(text: str) -> None:
+        app = holder["app"]
+        if app and cfg.get("phone_enabled"):
+            app.phone.notify("complete")
         # marshal to the Tk thread: History is not locked. The window gets the take too: when
         # one of its own fields has focus (an answer in the Promptify panel) the text goes in
         # there - Typist skipped the paste because our window was in front
@@ -1261,8 +1379,21 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
     def open_window(icon_=None, item=None) -> None:
         root.after(0, win.show)
 
+    def open_phone(icon_=None, item=None):
+        def show():
+            if holder["app"] is None:
+                return
+            from phone_window import PhoneWindow
+            panel = getattr(holder["app"], "phone_window", None)
+            if panel is None or not panel.window.winfo_exists():
+                panel = holder["app"].phone_window = PhoneWindow(root, holder["app"], cfg, on_save)
+            panel.window.deiconify()
+            panel.window.lift()
+        root.after(0, show)
+
     icon.menu = pystray.Menu(
         pystray.MenuItem("Open murmur", open_window, default=True),
+        pystray.MenuItem("Phone microphone…", open_phone),
         pystray.MenuItem("Start/stop recording", lambda i, it: holder["app"] and holder["app"].toggle()),
         pystray.MenuItem(lambda it: "Stop voice assistant" if plugins.active else "Start voice assistant",
                         lambda i, it: plugins.toggle(), enabled=lambda it: bool(cfg.get("voice_enabled"))),
@@ -1338,9 +1469,14 @@ def main(argv=None) -> int:
     p.add_argument("--config", type=Path, default=APPDIR / "config.json")
     p.add_argument("--console", action="store_true", help="no tray/overlay/window; log to the console")
     p.add_argument("--list-devices", action="store_true", help="print audio devices and exit")
+    p.add_argument("--diagnose-phone", type=Path, metavar="REPORT.json", help="check Bluetooth radio, paired devices and RFCOMM socket without recording")
     p.add_argument("--diagnose-memory", type=Path, metavar="REPORT.json",
                    help="write a headless memory breakdown using cached model and synthetic silence; no mic, hotkeys or clipboard")
     a = p.parse_args(argv)
+    if a.diagnose_phone:
+        from phone_bluetooth import diagnose
+        a.diagnose_phone.write_text(json.dumps(diagnose(),indent=2),encoding="utf-8")
+        return 0
     install_crash_log()
     if a.list_devices:
         print(audio().query_devices())
