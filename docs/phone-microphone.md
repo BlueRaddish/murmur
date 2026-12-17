@@ -50,6 +50,11 @@ The PC pings every3seconds. Socket I/O timeouts and phone watchdog prevent a
 silent link from leaving capture running. Desktop stop drains through the
 phone's ended marker off the keyboard-hook thread; new capture is blocked until
 that drain completes. Discard drains but does not finalize the transcription.
+Start sends and readiness waits also run outside capture control, so releasing
+Ctrl+Win before the phone answers cannot block the keyboard hook. Initial phone
+capture stays orange until its readiness response. Setup changes acquire capture
+control without blocking Tk; reconnecting an already-selected phone retains a
+take started just before the setup panel refreshes.
 No microphone audio is persisted by the companion itself.
 
 `SOCKADDR_BTH` is packed to30bytes as required by Microsoft's `ws2bth.h`.
@@ -63,6 +68,9 @@ Desktop: `python tests/test_phone_input.py`; existing
 `tests/test_plugins.py`, `tests/test_hub_integration.py`, `tests/test_window.py`
 and `tests/test_ui_rules.py` preserve the consuming behavior. `build.ps1`
 builds the frozen application and installer in this worktree only.
+`python tests/test_phone_window.py` covers the shared capture-lock boundary and
+the reconnect/first-Record race. Run UI checks on an inactive Windows desktop to
+preserve foreground focus; `test.sh` includes both new regression routes.
 
 Android: `android/gradlew.bat --no-daemon --offline assembleDebug` with the
 existing Android SDK36, Java17 and Gradle8.14.3 / Android Gradle Plugin8.13.0.
