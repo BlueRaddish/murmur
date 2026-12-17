@@ -48,6 +48,8 @@ class SocketPeer:
         self.pc.settimeout(8); self.phone.settimeout(8)
         self.writer=Writer(self.phone)
         self.allow_end=threading.Event(); self.allow_end.set()
+        self.allow_start=threading.Event(); self.allow_start.set()
+        self.start_seen=threading.Event()
         self.sessions=[]; self.errors=[]
         self.pcm=pcm if pcm is not None else np.arange(1000,dtype=np.int16).tobytes()
         self.closed=False
@@ -71,6 +73,8 @@ class SocketPeer:
                 if op=='ping': self.writer.command('pong')
                 elif op=='start':
                     token=uuid.UUID(message['id']); self.sessions.append(token)
+                    self.start_seen.set()
+                    assert self.allow_start.wait(5)
                     self.writer.command('started',id=str(token))
                     if len(self.sessions)>1:
                         self.writer.send(PCM,self.sessions[-2].bytes+b'\xff\x7f'*17)
@@ -91,7 +95,7 @@ class SocketPeer:
 def app_for(bridge):
     app=murmur.Murmur.__new__(murmur.Murmur)
     app.cfg=dict(murmur.DEFAULTS,phone_enabled=True,streaming=False)
-    app.phone=bridge; bridge.on_action=app._phone_action; bridge.on_lost=app._phone_lost
+    app.phone=bridge; bridge.on_action=app._phone_action; bridge.on_lost=app._phone_lost; bridge.on_ready=app._phone_ready
     app.recorder=murmur.PhoneRecorder(bridge)
     app.ctl=threading.RLock(); app.lock=threading.Lock()
     app.recording=app.persistent=False; app.pending=0; app.take=None
@@ -139,6 +143,22 @@ bridge._lost(generation-1,'stale failure')
 assert bridge.connected,'An old connection failure closed the new connection'
 bridge.close(); new_peer.close()
 
+slow=SocketPeer(); slow.allow_start.clear()
+bridge=Companion(); bridge.connect('fixture',lambda:slow)
+app=app_for(bridge)
+try:
+    before=time.monotonic(); app.start(True)
+    assert time.monotonic()-before<.2,'Start held capture control while awaiting the phone'
+    assert app.recording and app.state=='arming' and not bridge.started.is_set()
+    assert slow.start_seen.wait(1) and not slow.allow_start.is_set()
+    before=time.monotonic(); app.stop()
+    assert time.monotonic()-before<.2,'Release blocked behind the phone readiness handshake'
+    assert not app.recording
+    slow.allow_start.set(); eventually(lambda:app.pending==0)
+    assert not app.recording,'Late phone readiness restarted a released take'
+finally:
+    slow.allow_start.set(); bridge.close(); slow.close()
+
 bad_peer=SocketPeer(); bad_bridge=Companion()
 # A real framed peer with the wrong rate must fail handshake.
 bad_peer.close()
@@ -156,7 +176,7 @@ try:
     assert not bad_bridge.connected
 finally: a.close(); b.close()
 
-result={'fragmentation_and_bad_frames':True,'tail_drain':True,'nonblocking_stop':True,'stale_audio_and_connection':True,'discard_and_disconnect':True,'capture_lease_released':True,'real_bluetooth':False}
+result={'fragmentation_and_bad_frames':True,'tail_drain':True,'nonblocking_start_and_stop':True,'release_before_phone_ready':True,'stale_audio_and_connection':True,'discard_and_disconnect':True,'capture_lease_released':True,'real_bluetooth':False}
 if '--speech' in sys.argv:
     wav=Path(isolated.name)/'speech.wav'
     ps=Path(isolated.name)/'speech.ps1'

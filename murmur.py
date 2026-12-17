@@ -600,6 +600,7 @@ class Murmur:
         self.phone = Companion()
         self.phone.on_action = self._phone_action
         self.phone.on_lost = self._phone_lost
+        self.phone.on_ready = self._phone_ready
         self.recorder = PhoneRecorder(self.phone) if cfg.get("phone_enabled") else Recorder(cfg["mic"])
         self.typist = Typist()
         self.on_state = on_state or (lambda s: None)
@@ -765,7 +766,9 @@ class Murmur:
         except RuntimeError:
             self.take.done.set()   # no streaming for this take; handle() must not wait forever
         log("[persistent]" if persistent else "[rec]")
-        self._set("persistent" if persistent else "recording")
+        phone_waiting = (getattr(self.recorder, "async_stop", False) and
+                         not self.phone.started.is_set())
+        self._set("arming" if phone_waiting else "persistent" if persistent else "recording")
 
     def stop(self, chord_stop=None) -> None:
         with self.ctl:
@@ -868,6 +871,12 @@ class Murmur:
         with self.ctl:
             if self.phone.error and self.recording and getattr(self.recorder, "async_stop", False):
                 self._discard_locked()
+
+    def _phone_ready(self, token):
+        with self.ctl:
+            if (self.recording and getattr(self.recorder, "async_stop", False)
+                    and self.phone.session is not None and str(self.phone.session) == token):
+                self._set("persistent" if self.persistent else "recording")
 
     def triple_tap(self) -> None:
         plugins = getattr(self, "plugins", None)

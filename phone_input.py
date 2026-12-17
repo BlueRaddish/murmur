@@ -14,9 +14,11 @@ class Companion:
         self.session = None
         self.error = None
         self.started,self.ended = threading.Event(),threading.Event()
+        self.start_sent = threading.Event()
         self.on_audio = lambda data: None
         self.on_action = lambda action: None
         self.on_lost = lambda: None
+        self.on_ready = lambda token: None
         self.on_status = lambda: None
 
     def _status(self,text):
@@ -90,6 +92,7 @@ class Companion:
                         if op == 'started':
                             self.started.set()
                             self._status('Recording phone microphone')
+                            threading.Thread(target=self.on_ready,args=(msg['id'],),daemon=True).start()
                         elif op == 'ended':
                             self.ended.set()
                             self._status('Phone connected · microphone off')
@@ -126,28 +129,40 @@ class Companion:
             self.session = uuid.uuid4()
             self.on_audio = on_audio
             self.error = None
-            self.started.clear()
-            self.ended.clear()
-            session = str(self.session)
-        try:
-            self.send('start',id=session)
-            if not self.started.wait(5) or self.error or not self.connected:
-                raise RuntimeError(self.error or 'Phone microphone did not become ready')
-        except Exception:
+            self.started,self.ended,self.start_sent = threading.Event(),threading.Event(),threading.Event()
+            session = self.session
+            generation = self.generation
+            started,ended,sent = self.started,self.ended,self.start_sent
+        def start():
             try:
-                self.send('stop',id=session)
-            except Exception:
-                pass
-            with self.lock:
-                self.session = None
-            raise
+                with self.lock:
+                    if generation != self.generation or self.session != session:
+                        return
+                self.send('start',id=str(session))
+                sent.set()
+                deadline = time.monotonic()+5
+                while not started.is_set() and not ended.is_set() and time.monotonic()<deadline:
+                    started.wait(.05)
+                if not started.is_set() and not ended.is_set():
+                    raise RuntimeError('Phone microphone did not become ready')
+            except Exception as exc:
+                with self.lock:
+                    if generation == self.generation and self.session == session:
+                        self._lost(generation,str(exc))
+            finally:
+                sent.set()
+        threading.Thread(target=start,daemon=True).start()
 
     def finish(self):
         with self.lock:
             session = self.session
+            sent = self.start_sent
         if session is None:
             return
         try:
+            if not sent.wait(5):
+                self.close()
+                raise RuntimeError('Phone start request stalled; take cancelled')
             if not self.ended.is_set():
                 self.send('stop',id=str(session))
             if not self.ended.wait(5):
@@ -167,6 +182,7 @@ class Companion:
             self.error = message
             self.started.set()
             self.ended.set()
+            self.start_sent.set()
         self.close()
         self._status('Disconnected · '+message)
         threading.Thread(target=self.on_lost,daemon=True).start()
