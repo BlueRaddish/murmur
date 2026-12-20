@@ -12,9 +12,10 @@ python tests/test_window.py
 python tests/test_phone_window.py
 python tests/test_ui_rules.py
 python tests/test_brand.py
-python tests/test_promptify.py
-python tests/test_connect.py
-python tests/test_vault.py
+python tests/test_prompting_integration.py
+python ../prompting/tests/test_promptify.py
+python ../prompting/tests/test_connect.py
+python ../prompting/tests/test_vault.py
 python tests/test_plugins.py
 python tests/test_plugins_ui.py
 python tests/test_hub_integration.py

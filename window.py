@@ -32,9 +32,9 @@ from tkinter import font as tkfont
 from tkinter import ttk
 
 import brand
-import connect
-import promptify
-import vault
+from prompting import connect
+from prompting import promptify
+from prompting import vault
 
 # --- tokens ---------------------------------------------------------------------------------
 

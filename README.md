@@ -9,6 +9,17 @@ on your own CPU; dictation audio stays on the machine. And **no language model "
 your words** - `rebase`, `tmux`, `GDScript` come out as you said them. A `vocab.txt` of
 your own terms is handed to Whisper as a prompt so it prefers those spellings.
 
+## Shared Promptify engine
+
+[Prompting](https://github.com/BlueRaddish/prompting) owns the rubric, provider
+adapters, login flows, context lookup, and their tests. Keep that checkout next
+to this one. The editable dependency in requirements.txt picks up edits on
+restart. To adopt a reviewed upstream update, run
+`git -C ../prompting pull --ff-only`, then `python tests/test_prompting_integration.py`.
+Run the three package tests and the desktop UI checks in test.sh before
+rebuilding the Windows app with build.ps1. The packaged app embeds the code
+and rubric at build time. It runs without access to the private repo.
+
 ## Phone microphone (local preview)
 
 The Android **Murmur Mic** companion sends its built-in microphone audio to
@@ -84,7 +95,8 @@ page. Per-user install, no admin; tick "Start murmur when I sign in". It lives i
 Or from source:
 
 ```
-pip install -r requirements.txt
+git clone https://github.com/BlueRaddish/prompting.git ../prompting  # once, private access required
+python -m pip install -r requirements.txt
 python murmur.py
 ```
 

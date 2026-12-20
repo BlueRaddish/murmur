@@ -1319,8 +1319,8 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
     import pystray
     from overlay import Overlay, set_dpi_aware
     from window import AppWindow, History
-    import promptify
-    import vault
+    from prompting import promptify
+    from prompting import vault
     from plugins import PluginManager
     promptify.log = log               # engine diagnostics (never its text) into murmur.log
     vault.log = log

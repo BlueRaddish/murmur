@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tkinter as tk
 
 import brand
-import connect as C
-import promptify as PF
+from prompting import connect as C
+from prompting import promptify as PF
 import window as W
 
 SPACING = {2, 4, 8, 12, 16, 24}

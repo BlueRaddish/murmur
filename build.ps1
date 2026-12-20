@@ -11,9 +11,11 @@ $ErrorActionPreference = "Continue"  # native exes write progress to stderr; PS 
 Set-Location $PSScriptRoot
 # Build into this checkout's dist directory without terminating an installed copy.
 # If this particular output is running, close that test build and retry the build.
+python -c "from prompting import promptify as p; assert len(p.system_prompt()) > 5000"
+if ($LASTEXITCODE -ne 0) { throw "Install the prompting checkout with python -m pip install -e ../prompting" }
 python brand.py --ico murmur.ico
 python -m PyInstaller --noconfirm --clean --noconsole --onedir --name murmur --icon murmur.ico `
-  --add-data "phone_web.html;." --add-data "phone_web.js;." --add-data "vocab.txt;." --add-data "promptify.txt;." --add-data "murmur.ico;." `
+  --add-data "phone_web.html;." --add-data "phone_web.js;." --add-data "vocab.txt;." --paths "$PSScriptRoot/../prompting" --collect-data prompting --add-data "murmur.ico;." `
   --collect-all faster_whisper --collect-all ctranslate2 `
   --collect-all tokenizers --collect-all pystray `
   --collect-submodules huggingface_hub --collect-data huggingface_hub --copy-metadata huggingface_hub `

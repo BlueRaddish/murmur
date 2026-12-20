@@ -947,8 +947,8 @@ assert cfg["language"] is None and e.get() == "auto" and e.value() == ""
 # (fine), open browsers and delete a key file (never here).
 import json as _json
 import time as _time
-import promptify as PF
-import connect as C
+from prompting import promptify as PF
+from prompting import connect as C
 calls, logins = [], []
 STATUS = {"claude": ("connected", "Max")}
 C.status = lambda key, home=None, appdir=None: STATUS.get(key, ("none", "Not connected"))
@@ -1685,7 +1685,7 @@ win._show(win._state_for(win.sel))
 assert win.b_eng.f.cget("text") == "Claude Code"
 # the Obsidian vault block: off by default with Use/Choose, on with Refresh/Off; picking a
 # vault clears its acknowledgement so the next Promptify discloses what now travels
-import vault as VLT
+from prompting import vault as VLT
 _kv, _ris = VLT.known_vaults, VLT.refresh_if_stale
 VLT.known_vaults = lambda: [r"C:\fake\para"]
 VLT.refresh_if_stale = lambda c, a: None
