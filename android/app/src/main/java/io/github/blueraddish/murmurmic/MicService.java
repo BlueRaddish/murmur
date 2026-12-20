@@ -17,6 +17,7 @@ public class MicService extends Service {
     static volatile String status="Bluetooth link is off";
     static volatile boolean linked=false,recording=false;
     static volatile float level=0;
+    static volatile long startedAt;
     static volatile String problem="";
     final Object gate=new Object();
     final ExecutorService actions=Executors.newSingleThreadExecutor();
@@ -106,7 +107,7 @@ public class MicService extends Service {
                         else throw new Exception("Unknown PC command");
                     }
                 } catch(Exception error) {
-                    if(running) { problem="Bluetooth interrupted; the current recording was cancelled"; }
+                    if(running) { problem=recording?"Connection lost. Recording cancelled. Reconnect from your PC.":"Link closed. Reconnect from Murmur on your PC."; }
                 } finally {
                     linked=false; wire=null; stopCapture();
                     Thread finishing=captureThread;
@@ -116,7 +117,7 @@ public class MicService extends Service {
                 }
             }
         } catch(Exception error) {
-            if(running) { problem=error.getMessage(); update(problem==null?"Bluetooth unavailable":problem); }
+            if(running) { problem=error.getMessage()==null?"Bluetooth unavailable":error.getMessage(); update(problem); }
             stopSelf();
         }
     }
@@ -133,7 +134,7 @@ public class MicService extends Service {
         UUID.fromString(id);
         synchronized(gate) {
             if(captureThread!=null && captureThread.isAlive()) { channel.command("error","id",id,"message","Previous recording is still stopping"); return; }
-            takeId=id; recording=true;
+            takeId=id; problem=""; startedAt=SystemClock.elapsedRealtime(); recording=true;
             captureThread=new Thread(()->capture(channel,id),"murmur-microphone"); captureThread.start();
         }
     }

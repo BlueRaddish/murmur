@@ -1312,7 +1312,7 @@ def make_icon(state: str, cfg: dict):
     return mark(64, tray_color(state, cfg))
 
 
-def run_app(factory, cfg: dict, cfg_path: Path) -> None:
+def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
     """Main thread: Tk root (hidden) drives the overlay timer and owns the app window.
     Background threads: tray icon, model load. The model loads after the UI is up."""
     import tkinter as tk
@@ -1425,6 +1425,23 @@ def run_app(factory, cfg: dict, cfg_path: Path) -> None:
         holder["app"].on_open = open_window
         holder["app"].plugins = plugins
         holder["app"].run()
+        if connect_phone:
+            def connect_paired():
+                from phone_window import PhoneWindow
+                app = holder["app"]
+                panel = app.phone_window = PhoneWindow(root, app, cfg, on_save)
+                panel.window.withdraw()
+                if any(d["address"] == connect_phone.upper() for d in panel.devices):
+                    panel.start_connection(connect_phone.upper())
+                    def report():
+                        if panel.connecting:
+                            root.after(250, report)
+                        else:
+                            log("Phone link ready" if app.phone.connected else "Phone link failed")
+                    report()
+                else:
+                    log("Phone not paired")
+            root.after(0, connect_paired)
         if cfg.get("voice_enabled") and cfg.get("voice_autostart"):
             plugins.toggle()
         # build the window now, hidden, so the first triple-tap costs a deiconify (measured
@@ -1478,6 +1495,7 @@ def main(argv=None) -> int:
     p.add_argument("--config", type=Path, default=APPDIR / "config.json")
     p.add_argument("--console", action="store_true", help="no tray/overlay/window; log to the console")
     p.add_argument("--list-devices", action="store_true", help="print audio devices and exit")
+    p.add_argument("--connect-phone", metavar="PAIRED_ADDRESS", help="connect a paired Android phone on this launch")
     p.add_argument("--diagnose-phone", type=Path, metavar="REPORT.json", help="check Bluetooth radio, paired devices and RFCOMM socket without recording")
     p.add_argument("--diagnose-memory", type=Path, metavar="REPORT.json",
                    help="write a headless memory breakdown using cached model and synthetic silence; no mic, hotkeys or clipboard")
@@ -1519,7 +1537,7 @@ def main(argv=None) -> int:
         except KeyboardInterrupt:
             pass
         return 0
-    run_app(factory, cfg, a.config)
+    run_app(factory, cfg, a.config, a.connect_phone)
     return 0
 
 

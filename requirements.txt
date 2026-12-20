@@ -1,3 +1,6 @@
+websockets>=17,<18
+cryptography>=44
+qrcode>=8
 faster-whisper
 sounddevice
 pynput

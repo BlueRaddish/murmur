@@ -25,15 +25,29 @@ class Companion:
         self.status = text
         self.on_status()
 
-    def connect(self,address,stream_factory=None):
+    def connect(self,address,stream_factory=None,cancelled=None):
         from phone_bluetooth import BluetoothStream
-        self.close()
         with self.lock:
+            if cancelled and cancelled():
+                raise EOFError('Connection cancelled')
+            self.close()
             generation = self.generation
             stream = self.stream = (stream_factory or BluetoothStream)()
         self._status('Connecting to phone…')
         try:
-            stream.connect(address)
+            try:
+                stream.connect(address)
+            except OSError as exc:
+                # Newly advertised RFCOMM services can time out on first discovery.
+                if stream_factory is not None or exc.errno != 10060:
+                    raise
+                with self.lock:
+                    if generation != self.generation:
+                        raise EOFError('Connection cancelled')
+                    stream.close()
+                    stream = self.stream = BluetoothStream()
+                    self._status('Bluetooth timed out. Retrying once…')
+                stream.connect(address)
             kind,payload = read_frame(stream)
             hello = control(payload) if kind == CONTROL else {}
             if hello.get('op') != 'hello' or hello.get('version') != VERSION or hello.get('rate') != RATE or hello.get('format') != 's16le-mono':
@@ -194,7 +208,7 @@ class Companion:
             stream,self.stream = self.stream,None
             self.writer = None
             if self.session is not None:
-                self.error = self.error or 'Bluetooth disconnected; take cancelled'
+                self.error = self.error or 'Phone disconnected. Take cancelled'
             self.started.set()
             self.ended.set()
         if stream is not None:

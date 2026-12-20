@@ -13,7 +13,7 @@ Set-Location $PSScriptRoot
 # If this particular output is running, close that test build and retry the build.
 python brand.py --ico murmur.ico
 python -m PyInstaller --noconfirm --clean --noconsole --onedir --name murmur --icon murmur.ico `
-  --add-data "vocab.txt;." --add-data "promptify.txt;." --add-data "murmur.ico;." `
+  --add-data "phone_web.html;." --add-data "phone_web.js;." --add-data "vocab.txt;." --add-data "promptify.txt;." --add-data "murmur.ico;." `
   --collect-all faster_whisper --collect-all ctranslate2 `
   --collect-all tokenizers --collect-all pystray `
   --collect-submodules huggingface_hub --collect-data huggingface_hub --copy-metadata huggingface_hub `

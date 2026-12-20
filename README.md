@@ -14,13 +14,16 @@ your own terms is handed to Whisper as a prompt so it prefers those spellings.
 The Android **Murmur Mic** companion sends its built-in microphone audio to
 Murmur over paired, encrypted Bluetooth. Transcription still runs on the PC.
 Pair the devices, choose the PC in the phone app and enable its link, then open
-**Settings → Listening → Android phone → Set up…** on the PC and connect.
+**Settings → Listening → Phone microphone → Set up…** on the PC and connect.
 Record from the phone or use the existing Ctrl+Win gestures. **Use PC microphone**
 in the setup panel restores local capture.
 
 Build, protocol and verification details: [Phone microphone](docs/phone-microphone.md).
-This preview has local stream/recognizer and Android emulator checks; actual
-phone Bluetooth and screen-off acceptance still require the physical device.
+For iPhone, iPad and other browsers, choose **iPhone, iPad or other browser
+over Wi-Fi** in the same panel. Follow the [HTTPS setup](docs/phone-microphone.md#browser-setup)
+before scanning a one-time QR code. Keep the page open while recording.
+The Android Bluetooth path was exercised on a Galaxy S10 5G. The browser path
+has Chromium audio checks. Physical Apple-device acceptance is pending.
 
 ## Why not the others
 

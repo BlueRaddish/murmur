@@ -72,5 +72,31 @@ if len(sys.argv)>1:
     u.GetAncestor.argtypes=[C.c_void_p,C.c_uint]
     u.GetAncestor.restype=C.c_void_p
     ImageGrab.grab(window=u.GetAncestor(panel.window.winfo_id(),2)).save(sys.argv[1])
+# The QR listener must be explicit, cancellable, and must leave PC input alone.
+import phone_web
+phone_web.local_addresses=lambda:['127.0.0.1']
+original_init=phone_web.BrowserStream.__init__
+phone_web.BrowserStream.__init__=lambda self:original_init(self,isolated.name)
+panel.browser_setup()
+root.update()
+dialog=panel.web_dialog
+controls=[]
+def visit(parent):
+    for child in parent.winfo_children():
+        controls.append(child)
+        visit(child)
+visit(dialog)
+assert not panel.connecting
+next(c for c in controls if c.winfo_class()=='TButton' and 'QR' in c.cget('text')).invoke()
+deadline=time.monotonic()+10
+while not any(getattr(c,'image',None) for c in controls) and time.monotonic()<deadline:
+    root.update()
+    time.sleep(.05)
+assert any(getattr(c,'image',None) for c in controls), app.phone.status
+assert panel.connecting and not cfg['phone_enabled']
+assert dialog.winfo_reqheight()<=dialog.winfo_screenheight()
+next(c for c in controls if c.winfo_class()=='TButton' and c.cget('text')=='Close').invoke()
+root.update()
+assert panel.browser.closed.is_set() and not panel.connecting and not cfg['phone_enabled']
 panel.window.destroy(); root.destroy()
 print('phone setup: input switch, busy guard, cancel, hide/reopen and layout passed')

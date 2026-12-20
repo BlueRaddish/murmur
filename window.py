@@ -2592,7 +2592,7 @@ class AppWindow:
         self.v_mic = tk.StringVar(value=sel or names[0])
         self._combo(self.r_mic, self.v_mic, names, self._set_mic)
 
-        r_phone = _Row(self, g, "Android phone", "Use the phone's built-in microphone over Bluetooth")
+        r_phone = _Row(self, g, "Phone microphone", "Android via Bluetooth or a browser over local Wi-Fi")
         _Btn(self, r_phone.right, "Set up…", self._open_phone).f.pack(side="right")
 
         self.r_model = _Row(self, g, "Model", "Bigger is slower and more accurate · applies after restart")

@@ -1,4 +1,4 @@
-# Android phone microphone over Bluetooth
+# Phone microphone
 
 This local feature branch is based on d6e7190, retaining the installed hotkey,
 colour, resource and private Hub integration fixes. It adds a native Android
@@ -15,8 +15,8 @@ and streaming behavior as local capture. The PC reports transcription state to
 the phone; a returned completion means transcription completed, not that an
 external application accepted a paste.
 
-The desktop panel is reachable from the tray and Settings → Listening → Android
-phone. Connect & use phone changes input only after a successful handshake and
+The desktop panel is reachable from the tray and Settings → Listening → Phone
+microphone. Connect & use phone changes input only after a successful handshake and
 while no dictation is pending. Use PC microphone cancels a pending connection
 and explicitly restores the existing local device. Closing the panel keeps the
 link; quitting Murmur ends it. A lost link cancels the active take and releases
@@ -29,13 +29,63 @@ Permission denial, Bluetooth off, missing pairs, route changes and interrupted
 connections are shown in the app. Disabling the link or stopping from its
 notification closes sockets and stops audio. No reboot autostart is installed.
 
-## Transport
+## Screen and controls
+
+Murmur Mic 0.2 keeps the rising m and uses the phone recorder convention of a
+large central mic, an elapsed clock and a square Stop symbol. The top badge
+distinguishes Mic off, Linked and Live. Initial setup walks through access,
+pairing and PC selection. The old all-in-one form made Record prominent before
+it was usable. The new screen gives one next action, with computer selection
+and recovery beside it. A connected user can tap the illustration or the large
+button. Idle bars are a static illustration. Recording bars show measured RMS
+history. Text and a timer still identify recording without color or motion.
+Notification controls and the PC hotkey remain available. A narrow handset
+uses smaller art and retains scrolling for larger system fonts.
+
+## Browser setup
+
+Use this optional preview on a trusted local network that allows connections
+between the devices. No account or public server is required. On this PC,
+open Phone microphone and choose **iPhone, iPad or other browser over Wi-Fi**.
+Select the PC address reachable from the phone. Avoid virtual adapter addresses.
+
+1. Choose **Save public certificate**. Transfer only the exported .cer through
+   a trusted channel. Compare its SHA-256 fingerprint with the PC before granting
+   trust. Never share private.pem or install a certificate from a stranger.
+2. On iPhone or iPad, install the downloaded profile in Settings, then follow
+   [Apple’s certificate trust steps](https://support.apple.com/102390) for this
+   exact Murmur Mic certificate. This grants device-wide trust to that issuer.
+   Its signing key is discarded at creation. Remove the profile under General →
+   VPN & Device Management when done. The certificate lasts 89 days. A new PC
+   address or renewal needs a fresh export. Other browsers also require a trusted
+   HTTPS connection and microphone support.
+3. Choose **Create one-time QR code**, scan privately and open in Safari or
+   another compatible browser. The invitation lasts five minutes and admits
+   one device. If Windows prompts, allow only on a trusted private network.
+   No firewall or trust settings are changed by Murmur. If the page cannot load,
+   check the address, firewall and Wi-Fi client isolation. Never ignore a
+   certificate warning.
+4. Tap **Connect microphone**. Recording can now be requested from either
+   device. Allow mic access when prompted. Keep this tab visible and the device
+   awake. The browser chooses its input, so disconnect headsets to prefer the
+   integrated mic. Hiding the page during recording cancels that take. Reopen
+   the PC panel and create a new code after disconnecting. **Use PC microphone**
+   returns to local input.
+
+The selected interface listens on a random TLS port only on request. A random
+token is sent in the URL fragment and presented through the secure WebSocket.
+Only matching origin and token are accepted. The listener closes on connection,
+expiry or cancellation. The browser sends 16 kHz mono PCM through the same
+framing and capture controls as Android. Its Web Audio processing runs in the
+foreground. Browser audio is a preview, with no native iOS Bluetooth app.
+
+## Bluetooth transport
 
 The phone advertises one secure RFCOMM service UUID
 `c8a8b041-48ae-45bf-bd8b-7fd5e0e045f1`. The PC connects by service UUID and a
 selected paired address. Both sides require OS pairing; the PC additionally
 requires authenticated, encrypted RFCOMM and the phone rejects other peers.
-No TCP listener, LAN/Wi-Fi fallback or Internet permission is included.
+The Android app uses no TCP, automatic Wi-Fi fallback or Internet permission.
 
 Frames: four-byte unsigned big-endian length including a one-byte type, then
 payload. Maximum length65536; type1 = UTF-8 JSON object with `op`, type2 =
@@ -71,6 +121,15 @@ builds the frozen application and installer in this worktree only.
 `python tests/test_phone_window.py` covers the shared capture-lock boundary and
 the reconnect/first-Record race. Run UI checks on an inactive Windows desktop to
 preserve foreground focus; `test.sh` includes both new regression routes.
+
+For the browser route install requirements.txt and the Playwright test package,
+then run `python -m playwright install chromium webkit` and
+`python tests/test_phone_web.py`. The test validates the certificate with a
+local TLS client, rejects incorrect credentials, and uses an oscillator as the
+browser media source with test-only certificate exceptions. Windows Playwright
+WebKit lacks Web Audio and mediaDevices, so its check covers layout and explicit
+unsupported feedback only. A physical iPhone test must verify profile trust,
+pairing, permission, audio, Stop, disconnect and microphone release.
 
 Android: `android/gradlew.bat --no-daemon --offline assembleDebug` with the
 existing Android SDK36, Java17 and Gradle8.14.3 / Android Gradle Plugin8.13.0.
