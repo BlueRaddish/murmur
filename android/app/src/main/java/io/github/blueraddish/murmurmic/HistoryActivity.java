@@ -41,6 +41,10 @@ public final class HistoryActivity extends Activity {
         RecorderTheme theme=new RecorderTheme(this);
         ink=theme.ink; muted=theme.muted; paper=theme.paper;
         accent=theme.accent; soft=theme.soft; onAccent=theme.onAccent;
+        // The root handles insets and paints behind the transparent system bars.
+        if(android.os.Build.VERSION.SDK_INT>=30) getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         root=column();
         root.setBackgroundColor(theme.canvas);
         root.setSaveFromParentEnabled(false);
