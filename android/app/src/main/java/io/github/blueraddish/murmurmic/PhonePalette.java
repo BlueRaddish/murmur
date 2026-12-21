@@ -22,6 +22,16 @@ final class PhonePalette {
         if(fallback.record==first && fallback.busy==last && fallback.haze==glow) return fallback;
         return new PhonePalette(first,last,glow);
     }
+    static int darkInk(int rgb) {
+        // Keep labels readable even above a tinted light canvas.
+        int c=rgb;
+        for(int i=1;Color.luminance(c)>.09f && i<=20;i++) {
+            float scale=1-i*.05f;
+            c=Color.rgb(Math.round(Color.red(rgb)*scale),Math.round(Color.green(rgb)*scale),
+                    Math.round(Color.blue(rgb)*scale));
+        }
+        return c;
+    }
     static int readable(int rgb) {
         // Lift only dark accents against the near-black page and dark button ink.
         int c=rgb;

@@ -1,1 +1,1 @@
-<resources><!-- The companion uses the same dark palette in both system modes. --></resources>
+<resources><!-- The app remembers its own display mode independently of the system theme. --></resources>

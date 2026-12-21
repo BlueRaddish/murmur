@@ -18,13 +18,16 @@ import java.util.*;
 public class MainActivity extends Activity {
     final Handler handler = new Handler(Looper.getMainLooper());
     final ArrayList<BluetoothDevice> computers = new ArrayList<>();
-    TextView state, detail, error, clock;
+    TextView state, detail, error, clock, name;
+    ScrollView scroll;
+    ImageView mark;
+    RecorderTheme theme;
     Button primary;
-    ImageButton devices, history;
+    ImageButton devices, history, themeButton;
     Dialog picker;
     SignalView signal;
     BluetoothAdapter bluetooth;
-    int ink, muted, accent, paper, stop, onAccent;
+    int ink, muted, accent, paper, stop;
     String selected="", localError="", lastRender="";
     boolean denied, enabled, resumed;
     long pendingUntil;
@@ -68,8 +71,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        ink=getColor(R.color.ink); muted=getColor(R.color.muted); accent=getColor(R.color.accent);
-        paper=getColor(R.color.paper); stop=getColor(R.color.stop); onAccent=getColor(R.color.onAccent);
+        loadColors(new RecorderTheme(this));
         bluetooth=getSystemService(BluetoothManager.class).getAdapter();
         selected=getPreferences(0).getString("pc","");
         denied=getPreferences(0).getBoolean("denied",false);
@@ -78,26 +80,27 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=30) window.setDecorFitsSystemWindows(false);
         else window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.TRANSPARENT);
-        window.setNavigationBarContrastEnforced(false);
         int screenHeight=getResources().getConfiguration().screenHeightDp;
         boolean compact=getResources().getConfiguration().screenWidthDp<340 || screenHeight<580;
         int margin=dp(compact?16:22);
         int base=dp(Math.max(54,Math.min(192,screenHeight/5)));
-        ScrollView scroll=new ScrollView(this);
-        scroll.setFillViewport(true); scroll.setBackgroundColor(getColor(R.color.canvas));
+        scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
         LinearLayout page=new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(page);
 
         LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(margin,dp(10),margin,0);
-        ImageView mark=new ImageView(this); mark.setImageResource(R.drawable.murmur_mark);
-        mark.setColorFilter(accent); header.addView(mark,dp(32),dp(32));
-        TextView name=label(BuildConfig.LAB?"Murmur Lab":"Murmur Mic",compact?16:19,ink,true);
+        mark=new ImageView(this); mark.setImageResource(R.drawable.murmur_mark);
+        int logo=dp(compact?26:32);
+        header.addView(mark,logo,logo);
+        name=label(BuildConfig.LAB?"Murmur Lab":"Murmur Mic",compact?16:19,ink,true);
         name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); name.setPadding(dp(6),0,dp(6),0);
         name.setLetterSpacing(-.025f);
+        name.setSingleLine(true);
+        name.setAutoSizeTextTypeUniformWithConfiguration(12,compact?16:19,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
         if(BuildConfig.LAB) {
             history=icon("History",R.drawable.ic_history);
@@ -107,7 +110,16 @@ public class MainActivity extends Activity {
         }
         devices=icon("Devices",R.drawable.ic_devices);
         devices.setOnClickListener(v->selectComputer());
-        header.addView(devices,dp(48),dp(48)); page.addView(header,row(0));
+        header.addView(devices,dp(48),dp(48));
+        header.addView(new Space(this),dp(8),1);
+        themeButton=icon("Switch to light mode",R.drawable.ic_sun);
+        themeButton.setOnClickListener(v->{
+            loadColors(theme.toggle(this));
+            applyColors();
+            render();
+        });
+        header.addView(themeButton,dp(48),dp(48));
+        page.addView(header,row(0));
 
         FrameLayout scene=new FrameLayout(this);
         signal=new SignalView(this);
@@ -153,6 +165,31 @@ public class MainActivity extends Activity {
             return insets;
         });
         setContentView(scroll);
+        applyColors();
+    }
+    void loadColors(RecorderTheme value) {
+        theme=value;
+        ink=value.ink; muted=value.muted; accent=value.accent;
+        paper=value.paper; stop=value.stop;
+    }
+    void applyColors() {
+        theme.systemBars(this);
+        scroll.setBackgroundColor(theme.canvas);
+        mark.setColorFilter(accent);
+        name.setTextColor(ink);
+        clock.setTextColor(ink);
+        detail.setTextColor(muted);
+        error.setTextColor(stop);
+        themeButton.setContentDescription(theme.light?"Switch to dark mode":"Switch to light mode");
+        themeButton.setImageResource(theme.light?R.drawable.ic_moon:R.drawable.ic_sun);
+        themeButton.setColorFilter(ink);
+        themeButton.setBackground(ripple(paper,ink,48));
+        if(history!=null) {
+            history.setColorFilter(ink);
+            history.setBackground(ripple(paper,ink,48));
+        }
+        signal.setLight(theme.light);
+        lastRender="";
     }
     boolean permitted() {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED &&
@@ -221,7 +258,7 @@ public class MainActivity extends Activity {
             item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(14),dp(12),dp(14),dp(12));
             item.setFocusable(true);
-            item.setBackground(ripple(chosen?getColor(R.color.soft):getColor(R.color.canvas),accent,15));
+            item.setBackground(ripple(chosen?theme.soft:theme.canvas,accent,15));
             LinearLayout text=new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL);
             TextView deviceName=label(name(device),16,chosen?accent:ink,true);
             deviceName.setGravity(Gravity.START); text.addView(deviceName,row(0));
@@ -309,7 +346,8 @@ public class MainActivity extends Activity {
         String key=Arrays.asList(active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
-        int tint=PhonePalette.readable(busy?colors.busy:colors.record);
+        int hue=busy?colors.busy:colors.record;
+        int tint=theme.light?PhonePalette.darkInk(hue):PhonePalette.readable(hue);
         String title,hint,action;
         int glyph=0;
         if(linked) {
@@ -342,7 +380,7 @@ public class MainActivity extends Activity {
         if(locked && picker!=null) picker.dismiss();
         devices.setEnabled(!locked);
         devices.setColorFilter(live?muted:linked?tint:ink);
-        devices.setBackground(ripple(linked&&!live?getColor(R.color.soft):paper,ink,48));
+        devices.setBackground(ripple(linked&&!live?theme.soft:paper,ink,48));
         if(history!=null) { history.setEnabled(!locked); history.setAlpha(locked?.5f:1f); }
         clock.setVisibility(live || (busy && clock.length()>0)?View.VISIBLE:View.GONE);
         state.setTextSize(live || busy?18:getResources().getConfiguration().screenWidthDp<340?23:27);
@@ -361,7 +399,7 @@ public class MainActivity extends Activity {
         primary.setText(pendingUntil==0?action:pendingStart?"Starting…":"Stopping…");
         int fg=0xff090d10;
         primary.setTextColor(fg);
-        RippleDrawable background=ripple(tint,fg,50);
+        RippleDrawable background=ripple(PhonePalette.readable(hue),fg,50);
         primary.setBackground(background);
         signal.setButton((GradientDrawable)background.getDrawable(0));
         Drawable symbol=null;

@@ -14,7 +14,12 @@ final class SignalView extends View {
     private final float density;
     final Spotlight spotlight;
     private float[] heights=new float[0], speeds=new float[0], resting=new float[0];
-    private boolean live,busy;
+    private boolean live,busy,lightMode;
+    void setLight(boolean light) {
+        if(lightMode==light) return;
+        lightMode=light;
+        palette();
+    }
     private final FinishMotion finish=new FinishMotion();
     private int leftColor,rightColor,buttonColor;
     private long lastCompletion;
@@ -68,9 +73,13 @@ final class SignalView extends View {
         leftColor=a; rightColor=b; buttonColor=PhonePalette.readable(a);
         hazeLeft=new RadialGradient(.21f,1f,.86f,a,a&0xffffff,Shader.TileMode.CLAMP);
         hazeRight=new RadialGradient(.88f,1.06f,.78f,b,b&0xffffff,Shader.TileMode.CLAMP);
-        // Preserve the two PC hues. Lift unusually dark choices just enough to read.
-        if(Color.luminance(a)<.14f) a=PhonePalette.readable(a);
-        if(Color.luminance(b)<.14f) b=PhonePalette.readable(b);
+        if(lightMode) {
+            if(Color.luminance(a)>.26f) a=blend(a,PhonePalette.darkInk(a),.62f);
+            if(Color.luminance(b)>.26f) b=blend(b,PhonePalette.darkInk(b),.62f);
+        } else {
+            if(Color.luminance(a)<.14f) a=PhonePalette.readable(a);
+            if(Color.luminance(b)<.14f) b=PhonePalette.readable(b);
+        }
         Shader tint=new LinearGradient(0,0,getWidth(),0,a,b,Shader.TileMode.CLAMP);
         Shader mask=new LinearGradient(0,baseline,0,baseline-reach,
                 new int[]{0x70ffffff,0xfaffffff,0xffffffff},new float[]{0,.32f,1},Shader.TileMode.CLAMP);
@@ -144,7 +153,8 @@ final class SignalView extends View {
         float light=live?lastLight:lastLight+(restingLight-lastLight)*finish.settle;
         spotlight.update(buttonColor,colors.haze?light:0);
         if(colors.haze) {
-            paint.setAlpha(Math.round(live?lastGlow:lastGlow+(glow-lastGlow)*finish.settle));
+            float intensity=live?lastGlow:lastGlow+(glow-lastGlow)*finish.settle;
+            paint.setAlpha(Math.round(intensity*(lightMode?.55f:1)));
             canvas.save();
             canvas.scale(getWidth(),getHeight());
             paint.setShader(hazeLeft); canvas.drawRect(0,0,1,1,paint);
