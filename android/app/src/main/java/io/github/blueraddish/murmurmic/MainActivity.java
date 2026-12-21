@@ -18,8 +18,10 @@ import java.util.*;
 public class MainActivity extends Activity {
     final Handler handler = new Handler(Looper.getMainLooper());
     final ArrayList<BluetoothDevice> computers = new ArrayList<>();
-    TextView state, detail, badge, error, clock;
-    Button primary, secondary, chooser;
+    TextView state, detail, error, clock;
+    Button primary;
+    ImageButton devices;
+    Dialog picker;
     SignalView signal;
     BluetoothAdapter bluetooth;
     int ink, muted, accent, paper, stop, onAccent;
@@ -27,6 +29,7 @@ public class MainActivity extends Activity {
     boolean denied, enabled, resumed;
     long pendingUntil;
     boolean pendingStart;
+
     int dp(int unit) { return Math.round(unit*getResources().getDisplayMetrics().density); }
     LinearLayout.LayoutParams row(int gap) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2);
@@ -45,6 +48,10 @@ public class MainActivity extends Activity {
         d.setColor(color); d.setCornerRadius(dp(radius));
         return d;
     }
+    Drawable ripple(int bg,int fg,int radius) {
+        GradientDrawable base=plate(bg,radius);
+        return new RippleDrawable(ColorStateList.valueOf((fg&0x00ffffff)|0x32000000),base,plate(Color.WHITE,radius));
+    }
     Button button(int size) {
         Button b=new Button(this);
         b.setAllCaps(false); b.setTextSize(size); b.setMinHeight(dp(52)); b.setMinimumHeight(dp(52));
@@ -52,10 +59,12 @@ public class MainActivity extends Activity {
         b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         return b;
     }
-    void paint(Button b,int bg,int fg) {
-        GradientDrawable base=plate(bg,18);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf((fg&0x00ffffff)|0x32000000),base,plate(Color.WHITE,18)));
-        b.setTextColor(fg);
+    ImageButton icon(String title,int drawable) {
+        ImageButton b=new ImageButton(this);
+        b.setContentDescription(title); b.setImageResource(drawable);
+        b.setColorFilter(ink); b.setBackground(ripple(paper,ink,48));
+        b.setScaleType(ImageView.ScaleType.CENTER); b.setPadding(0,0,0,0);
+        return b;
     }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -64,58 +73,67 @@ public class MainActivity extends Activity {
         bluetooth=getSystemService(BluetoothManager.class).getAdapter();
         selected=getPreferences(0).getString("pc","");
         denied=getPreferences(0).getBoolean("denied",false);
+        // Draw the trace all the way to the edge, including behind gesture navigation.
+        Window window=getWindow();
+        if(Build.VERSION.SDK_INT>=30) window.setDecorFitsSystemWindows(false);
+        else window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setNavigationBarContrastEnforced(false);
+        int screenHeight=getResources().getConfiguration().screenHeightDp;
+        boolean compact=getResources().getConfiguration().screenWidthDp<340 || screenHeight<580;
+        int margin=dp(compact?16:22);
+        int base=dp(Math.max(54,Math.min(192,screenHeight/5)));
         ScrollView scroll=new ScrollView(this);
-        scroll.setBackgroundColor(getColor(R.color.canvas)); scroll.setFillViewport(true);
+        scroll.setFillViewport(true); scroll.setBackgroundColor(getColor(R.color.canvas));
         LinearLayout page=new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL); page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(page);
-        boolean compact=getResources().getConfiguration().screenWidthDp<340 || getResources().getConfiguration().screenHeightDp<580;
-        int margin=Math.max(dp(compact?16:24),(getResources().getDisplayMetrics().widthPixels-dp(480))/2);
-        page.setPadding(margin,dp(16),margin,dp(16));
+
+        LinearLayout header=new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(margin,dp(10),margin,0);
+        ImageView mark=new ImageView(this); mark.setImageResource(R.drawable.murmur_mark);
+        mark.setColorFilter(accent); header.addView(mark,dp(32),dp(32));
+        TextView name=label("Murmur Mic",compact?16:19,ink,true);
+        name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); name.setPadding(dp(6),0,dp(6),0);
+        name.setLetterSpacing(-.025f);
+        header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        devices=icon("Devices",R.drawable.ic_devices);
+        devices.setOnClickListener(v->selectComputer());
+        header.addView(devices,dp(48),dp(48)); page.addView(header,row(0));
+        page.addView(new Space(this),new LinearLayout.LayoutParams(-1,dp(12),1));
+
+        FrameLayout scene=new FrameLayout(this);
+        signal=new SignalView(this);
+        scene.addView(signal,new FrameLayout.LayoutParams(-1,base*2,Gravity.BOTTOM));
+        LinearLayout controls=new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL); controls.setGravity(Gravity.CENTER_HORIZONTAL);
+        controls.setPadding(margin,0,margin,base+dp(12));
+        scene.addView(controls,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+        page.addView(scene,row(0));
+        state=label("",compact?25:31,ink,true); state.setLetterSpacing(-.035f);
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); controls.addView(state,row(0));
+        clock=label("",compact?42:58,ink,false); clock.setFontFeatureSettings("tnum");
+        clock.setLetterSpacing(-.04f); controls.addView(clock,row(0));
+        detail=label("",compact?14:16,muted,false); detail.setMaxWidth(dp(360));
+        detail.setPadding(dp(2),dp(8),dp(2),0); controls.addView(detail,new LinearLayout.LayoutParams(-2,-2));
+        error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        controls.addView(error,row(10));
+        primary=button(compact?17:18); primary.setMinHeight(dp(compact?56:64));
+        primary.setPadding(dp(compact?26:36),dp(14),dp(compact?26:36),dp(14));
+        primary.setCompoundDrawablePadding(dp(9)); primary.setOnClickListener(v->act());
+        LinearLayout.LayoutParams actionRow=new LinearLayout.LayoutParams(-2,-2);
+        actionRow.topMargin=dp(compact?22:30); controls.addView(primary,actionRow);
+
         scroll.setOnApplyWindowInsetsListener((v,insets)-> {
-            int side=margin;
-            page.setPadding(side+insets.getSystemWindowInsetLeft(),dp(16)+insets.getSystemWindowInsetTop(),
-                side+insets.getSystemWindowInsetRight(),dp(16)+insets.getSystemWindowInsetBottom());
+            signal.setNavigationInset(insets.getSystemWindowInsetBottom());
+            page.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),0);
+            controls.setPadding(margin,0,margin,Math.max(base+dp(12),insets.getSystemWindowInsetBottom()+dp(16)));
             return insets;
         });
-        LinearLayout header=new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView mark=new ImageView(this); mark.setImageResource(R.drawable.murmur_mark);
-        mark.setColorFilter(accent); header.addView(mark,dp(36),dp(36));
-        TextView name=label("Murmur Mic",compact?16:20,ink,true);
-        name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); name.setPadding(dp(7),0,dp(4),0);
-        header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        badge=label("",13,accent,true); badge.setPadding(dp(12),dp(7),dp(12),dp(7));
-        header.addView(badge); page.addView(header,row(0));
-        page.addView(new Space(this),new LinearLayout.LayoutParams(-1,dp(16),1));
-        signal=new SignalView(this);
-        int height=compact?104:Math.max(132,Math.min(226,getResources().getConfiguration().screenHeightDp/4));
-        page.addView(signal,new LinearLayout.LayoutParams(-1,dp(height)));
-        clock=label("",18,stop,true); clock.setFontFeatureSettings("tnum"); page.addView(clock,row(4));
-        state=label("",compact?24:30,ink,true); state.setLetterSpacing(-.025f);
-        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); page.addView(state,row(6));
-        detail=label("",compact?14:16,muted,false); detail.setMaxWidth(dp(345));
-        page.addView(detail,new LinearLayout.LayoutParams(-2,-2)); detail.setPadding(dp(4),dp(10),dp(4),dp(4));
-        page.addView(new Space(this),new LinearLayout.LayoutParams(-1,dp(20),1));
-        chooser=button(16); paint(chooser,paper,ink); chooser.setOnClickListener(v->selectComputer());
-        page.addView(chooser,row(0));
-        error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        page.addView(error,row(10));
-        primary=button(compact?16:18); primary.setMinHeight(dp(60)); primary.setOnClickListener(v->act());
-        page.addView(primary,row(12));
-        secondary=button(15); paint(secondary,Color.TRANSPARENT,accent);
-        secondary.setOnClickListener(v->{
-            if(MicService.instance!=null) disconnect();
-            else if(permitted()) pairing();
-            else showHelp();
-        });
-        page.addView(secondary,row(4));
-        page.addView(label("Speech is transcribed locally on your PC",13,muted,false),row(12));
         setContentView(scroll);
-    }
-    void showHelp() {
-        new AlertDialog.Builder(this).setTitle("Connect to Murmur")
-            .setMessage("1. Allow microphone and nearby device access. The mic stays off until recording starts.\n\n2. Pair your phone and PC in Bluetooth settings, then choose your PC here.\n\n3. Open Phone microphone in Murmur on the PC and connect.")
-            .setPositiveButton("Got it",null).show();
     }
     boolean permitted() {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED &&
@@ -152,14 +170,80 @@ public class MainActivity extends Activity {
         } catch(SecurityException e) { localError="Allow nearby device access in Android settings."; }
     }
     void selectComputer() {
+        if(MicService.recording || pendingUntil!=0) return;
+        if(!permitted()) { act(); return; }
+        refreshDevices();
+        Dialog dialog=new Dialog(this);
+        picker=dialog;
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setOnDismissListener(d->{ if(picker==d) picker=null; });
+        dialog.setCanceledOnTouchOutside(true);
+        LinearLayout panel=new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20),dp(12),dp(20),dp(12)); panel.setBackground(plate(paper,26));
+        LinearLayout heading=new LinearLayout(this); heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=label("Devices",23,ink,true); title.setGravity(Gravity.START);
+        heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton close=icon("Close",R.drawable.ic_close); close.setOnClickListener(v->dialog.dismiss());
+        heading.addView(close,dp(48),dp(48)); panel.addView(heading,row(0));
+        boolean active=MicService.instance!=null;
+        String help=!enabled?"Turn on Bluetooth to find paired devices.":computers.isEmpty()?
+            "Pair your PC in Bluetooth settings.":active?"Choosing another device closes this link.":"Choose your paired computer.";
+        TextView intro=label(help,14,muted,false); intro.setGravity(Gravity.START);
+        panel.addView(intro,row(2));
+        ScrollView list=new ScrollView(this);
+        LinearLayout items=new LinearLayout(this); items.setOrientation(LinearLayout.VERTICAL);
+        list.addView(items);
         ArrayList<BluetoothDevice> snapshot=new ArrayList<>(computers);
-        String[] labels=new String[snapshot.size()];
-        for(int i=0;i<labels.length;i++) labels[i]=name(snapshot.get(i))+"\n"+snapshot.get(i).getAddress();
-        new AlertDialog.Builder(this).setTitle("Choose your computer").setItems(labels,(dialog,index)->{
-            selected=snapshot.get(index).getAddress();
-            getPreferences(0).edit().putString("pc",selected).apply();
-            localError=""; render();
-        }).setNegativeButton("Cancel",null).show();
+        snapshot.sort(Comparator.comparing(d->!selected.equals(d.getAddress())));
+        for(BluetoothDevice device:snapshot) {
+            String address=device.getAddress();
+            boolean chosen=address.equals(selected);
+            LinearLayout item=new LinearLayout(this);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(14),dp(12),dp(14),dp(12));
+            item.setFocusable(true);
+            item.setBackground(ripple(chosen?getColor(R.color.soft):getColor(R.color.canvas),accent,15));
+            LinearLayout text=new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL);
+            TextView deviceName=label(name(device),16,chosen?accent:ink,true);
+            deviceName.setGravity(Gravity.START); text.addView(deviceName,row(0));
+            TextView identifier=label(address,13,muted,false); identifier.setGravity(Gravity.START);
+            text.addView(identifier,row(2));
+            item.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+            if(chosen) {
+                ImageView check=new ImageView(this); check.setImageResource(R.drawable.ic_check);
+                check.setColorFilter(accent); item.addView(check,dp(24),dp(24));
+            }
+            item.setSelected(chosen);
+            item.setOnClickListener(v->{
+                dialog.dismiss();
+                if(chosen || MicService.recording || pendingUntil!=0) return;
+                if(MicService.instance!=null) disconnect();
+                selected=address; getPreferences(0).edit().putString("pc",selected).apply();
+                localError=""; MicService.problem=""; render();
+            });
+            items.addView(item,row(8));
+        }
+        // Keep the footer reachable with long paired-device lists or landscape windows.
+        LinearLayout.LayoutParams rows=row(6);
+        rows.weight=1;
+        panel.addView(list,rows);
+        if(active) {
+            Button end=button(16); end.setText("Disconnect");
+            end.setTextColor(stop); end.setBackground(ripple(0x20ff958a,stop,18));
+            end.setOnClickListener(v->{dialog.dismiss(); if(!MicService.recording) disconnect();});
+            panel.addView(end,row(14));
+        }
+        Button settings=button(15); settings.setText("Bluetooth settings"); settings.setTextColor(accent);
+        settings.setBackground(ripple(Color.TRANSPARENT,accent,18));
+        settings.setOnClickListener(v->{dialog.dismiss(); pairing();}); panel.addView(settings,row(4));
+        dialog.setContentView(panel);
+        Window window=dialog.getWindow(); window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        window.setDimAmount(.58f);
+        dialog.show();
+        int width=Math.min(dp(520),getResources().getDisplayMetrics().widthPixels-dp(24));
+        window.setLayout(width,WindowManager.LayoutParams.WRAP_CONTENT);
+        WindowManager.LayoutParams attrs=window.getAttributes(); attrs.y=dp(12); window.setAttributes(attrs);
     }
     void disconnect() {
         MicService.problem=""; pendingUntil=0; localError="";
@@ -204,51 +288,66 @@ public class MainActivity extends Activity {
         String key=Arrays.asList(active,linked,live,permitted(),denied,enabled,computers.size(),selected,status,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
-        String title,hint,action,other="";
-        boolean pick=false;
+        String title,hint,action;
+        int glyph=0;
         if(linked) {
             title=live?"Recording":status.startsWith("Transcribing")?"Transcribing…":"Ready to record";
-            hint=live?"Using the built-in microphone. Stop to transcribe on your PC.":
-                status.startsWith("Transcribed")?"Transcribed on your PC. Tap Record to start again.":
-                status.startsWith("Select")?status:"Tap Record here or hold Ctrl + Win on your PC.";
+            hint=status.startsWith("Select")?status:computer();
+            if(!live && status.startsWith("Transcribed")) hint="Transcribed on "+computer();
             action=live?"Stop & transcribe":"Record";
-            other=live?"":"Disconnect";
+            glyph=live?R.drawable.ic_stop:R.drawable.ic_mic;
         } else if(active) {
-            title="Waiting for your PC"; hint="Open Phone microphone in Murmur on your PC. Select this phone and connect.";
+            title="Waiting for your PC";
+            hint="In Murmur on "+computer()+", open Phone microphone and choose "+
+                "Connect & use phone.";
             action="Cancel connection";
         } else if(!permitted()) {
             title=denied?"Allow access":"Phone microphone";
             hint=denied?"Microphone and nearby device access are needed. Open Permissions in app settings.":
-                "Allow microphone and Bluetooth access to dictate into the active app on your PC.";
-            action=denied?"Open app settings":"Allow access"; other="How it works";
+                "Allow microphone and Bluetooth access to dictate on your PC. Your mic stays off until you record.";
+            action=denied?"Open app settings":"Allow access";
         } else if(!enabled || computers.isEmpty()) {
             title=enabled?"Pair your PC":"Turn on Bluetooth";
             hint="Pair this phone with your PC in Bluetooth settings, then return here to connect.";
             action="Bluetooth settings";
         } else {
-            title=selected.isEmpty()?"Choose your PC":"Link your PC";
-            hint="Enable the link here, then connect from Phone microphone in Murmur on your PC.";
-            action=selected.isEmpty()?"Choose computer":"Enable Bluetooth link";
-            pick=!selected.isEmpty(); other="Bluetooth settings";
+            title=selected.isEmpty()?"Choose your PC":"Connect to your PC";
+            hint=selected.isEmpty()?"Select a paired computer to use with Murmur.":computer();
+            action=selected.isEmpty()?"Choose computer":"Connect";
+            glyph=R.drawable.ic_devices;
         }
-        badge.setText(live?"●  Live":linked?"●  Linked":"Mic off");
-        badge.setTextColor(live?onAccent:accent); badge.setBackground(plate(live?stop:getColor(R.color.soft),99));
+        boolean locked=live || pendingUntil!=0;
+        if(locked && picker!=null) picker.dismiss();
+        devices.setEnabled(!locked);
+        devices.setColorFilter(live?muted:linked?accent:ink);
+        devices.setBackground(ripple(linked&&!live?getColor(R.color.soft):paper,ink,48));
         clock.setVisibility(live?View.VISIBLE:View.GONE);
-        state.setText(title); detail.setText(hint);
-        chooser.setVisibility(pick?View.VISIBLE:View.GONE);
-        if(pick) chooser.setText(computer()+"    ▾");
-        if(active) detail.setText(computer()+"\n"+hint);
+        state.setTextSize(live?18:getResources().getConfiguration().screenWidthDp<340?25:31);
+        state.setTextColor(live?stop:ink);
+        if(!title.contentEquals(state.getText())) state.setText(title);
+        detail.setText(hint);
+        detail.setCompoundDrawablePadding(dp(8));
+        Drawable dot=null;
+        if(linked) {
+            dot=plate(live?stop:accent,8);
+            dot.setBounds(0,0,dp(8),dp(8));
+        }
+        detail.setCompoundDrawablesRelative(dot,null,null,null);
         error.setText(problem); error.setVisibility(problem.isEmpty()?View.GONE:View.VISIBLE);
         primary.setEnabled(pendingUntil==0);
         primary.setText(pendingUntil==0?action:pendingStart?"Starting…":"Stopping…");
-        paint(primary,live?stop:accent,onAccent);
-        signal.setOnClickListener(linked?v->primary.performClick():null);
-        signal.setClickable(linked && pendingUntil==0);
-        secondary.setText(other); secondary.setVisibility(live?View.INVISIBLE:other.isEmpty()?View.GONE:View.VISIBLE);
+        int fg=live?0xff330f10:onAccent;
+        primary.setTextColor(fg);
+        primary.setBackground(ripple(live?stop:accent,fg,50));
+        Drawable symbol=null;
+        if(glyph!=0 && pendingUntil==0) {
+            symbol=getDrawable(glyph).mutate(); symbol.setTint(fg);
+        }
+        primary.setCompoundDrawablesRelativeWithIntrinsicBounds(symbol,null,null,null);
     }
     final Runnable tick=new Runnable() { public void run() {
         if(!resumed) return;
-        render(); handler.postDelayed(this,MicService.recording?80:250);
+        render(); handler.postDelayed(this,MicService.recording?SignalView.SAMPLE_MS:180);
     }};
     @Override protected void onResume() {
         super.onResume(); resumed=true;
