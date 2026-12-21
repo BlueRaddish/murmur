@@ -1502,7 +1502,11 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
     if a.diagnose_phone:
         from phone_bluetooth import diagnose
-        a.diagnose_phone.write_text(json.dumps(diagnose(),indent=2),encoding="utf-8")
+        from prompting import promptify
+        import hashlib
+        report = diagnose()
+        report["prompting_rubric"] = hashlib.sha256(promptify.system_prompt().encode("utf-8")).hexdigest()
+        a.diagnose_phone.write_text(json.dumps(report,indent=2),encoding="utf-8")
         return 0
     install_crash_log()
     if a.list_devices:
