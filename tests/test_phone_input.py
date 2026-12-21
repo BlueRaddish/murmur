@@ -50,7 +50,7 @@ class SocketPeer:
         self.allow_end=threading.Event(); self.allow_end.set()
         self.allow_start=threading.Event(); self.allow_start.set()
         self.start_seen=threading.Event()
-        self.sessions=[]; self.errors=[]
+        self.sessions=[]; self.errors=[]; self.messages=[]
         self.pcm=pcm if pcm is not None else np.arange(1000,dtype=np.int16).tobytes()
         self.closed=False
         self.thread=threading.Thread(target=self.run,daemon=True); self.thread.start()
@@ -66,9 +66,11 @@ class SocketPeer:
     def run(self):
         try:
             self.writer.command('hello',version=1,rate=16000,format='s16le-mono')
-            assert control(read_frame(self.phone)[1])['op']=='hello_ack'
+            self.messages.append(control(read_frame(self.phone)[1]))
+            assert self.messages[0]['op']=='hello_ack'
             while True:
                 kind,data=read_frame(self.phone); message=control(data)
+                self.messages.append(message)
                 op=message['op']
                 if op=='ping': self.writer.command('pong')
                 elif op=='start':
@@ -110,11 +112,20 @@ def app_for(bridge):
     app.transcribe=transcribe
     return app
 
-peer=SocketPeer(); bridge=Companion(); bridge.connect('fixture',lambda:peer)
+peer=SocketPeer(); bridge=Companion()
+bridge.set_palette(*murmur.phone_palette(dict(color='#AbC',color_busy='bad value',haze=True,secret='private')))
+bridge.connect('fixture',lambda:peer)
+eventually(lambda:peer.messages)
+assert peer.messages[0]['palette']==dict(record='#aabbcc',busy='#ffaa32',haze=True)
+bridge.set_palette(*murmur.phone_palette(dict(color='#012345',color_busy='#6789AB',haze=False)))
+eventually(lambda:len(peer.messages)>1)
+palette=dict(record='#012345',busy='#6789ab',haze=False)
+assert peer.messages[1]==dict(op='ping',palette=palette)
 app=app_for(bridge)
 try:
     app.start(True); assert app.recording
     eventually(lambda:app.recorder.total==500)
+    assert next(m for m in peer.messages if m['op']=='start')['palette']==palette
     peer.allow_end.clear()
     before=time.monotonic(); app.stop()
     assert time.monotonic()-before<.2,'Network stop blocked the caller / keyboard hook'

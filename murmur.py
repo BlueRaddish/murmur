@@ -598,6 +598,7 @@ class Murmur:
         log(f"model ready  {since_launch()}")
         from phone_input import Companion
         self.phone = Companion()
+        self.phone.set_palette(*phone_palette(cfg))
         self.phone.on_action = self._phone_action
         self.phone.on_lost = self._phone_lost
         self.phone.on_ready = self._phone_ready
@@ -1307,6 +1308,14 @@ def tray_color(state: str, cfg: dict):
     return hex_rgb(cfg.get(key) or "", fallback) if key else fallback
 
 
+def phone_palette(cfg):
+    """Only the two overlay colours and haze preference cross the phone link."""
+    from overlay import COLORS, hex_rgb
+    def tint(state):
+        return "#%02x%02x%02x" % hex_rgb(cfg.get(CFG_COLOR[state]), COLORS[state])
+    return tint("recording"), tint("busy"), bool(cfg.get("haze", False))
+
+
 def make_icon(state: str, cfg: dict):
     from brand import mark
     return mark(64, tray_color(state, cfg))
@@ -1345,6 +1354,8 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
         save_config(cfg_path, c)
         plugins.sync_config()
         overlay.configure(c)
+        if holder["app"]:
+            holder["app"].phone.set_palette(*phone_palette(c))
         # a colour change in Settings must reach the tray now, not at the next state change
         if plugins.active and not plugins.local_input:
             plugin_changed.set()

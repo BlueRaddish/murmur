@@ -23,6 +23,14 @@ class Companion:
         self.on_status = lambda: None
         self.lab = False
         self.library = queue.Queue(maxsize=3)
+        self.palette = None
+
+    def set_palette(self,record,busy,haze):
+        """Refresh connected clients without adding any new protocol commands."""
+        palette = dict(record=record,busy=busy,haze=bool(haze))
+        if self.palette != palette:
+            self.palette = palette
+            self.notify('ping')
 
     def _status(self,text):
         self.status = text
@@ -61,7 +69,7 @@ class Companion:
                 if generation != self.generation:
                     raise EOFError('Connection cancelled')
                 self.writer = Writer(stream)
-                self.writer.command('hello_ack',version=VERSION)
+                self.writer.command('hello_ack',version=VERSION,**({'palette':self.palette} if self.palette else {}))
                 self.lab = lab
                 self.connected = True
             self._status('Phone connected · microphone off')
@@ -76,6 +84,8 @@ class Companion:
             if not self.connected or self.writer is None:
                 raise EOFError('Phone is not connected')
             writer = self.writer
+        if op in ('ping','state','start') and self.palette:
+            fields['palette'] = self.palette
         writer.command(op,**fields)
 
     def notify(self,op,**fields):
