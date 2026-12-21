@@ -12,6 +12,7 @@ final class SignalView extends View {
     static final int SAMPLE_MS=50;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
+    final Spotlight spotlight;
     private float[] heights=new float[0], speeds=new float[0], resting=new float[0];
     private boolean live,busy;
     private final FinishMotion finish=new FinishMotion();
@@ -33,6 +34,7 @@ final class SignalView extends View {
     SignalView(Context context) {
         super(context);
         density=getResources().getDisplayMetrics().density;
+        spotlight=new Spotlight(density);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
     void setNavigationInset(int inset) {
@@ -132,6 +134,9 @@ final class SignalView extends View {
         float peak=live?advance(animate):0;
         if(live) lastGlow=animate?52+78*peak:65;
         float glow=65+40*finish.amber+66*finish.mint;
+        // Use the same smoothed voice energy and completion mix as the bottom bars.
+        float light=live?(animate?.105f+.10f*peak:.14f):.09f+.05f*finish.amber+.09f*finish.mint;
+        spotlight.update(buttonColor,colors.haze?light:0,colors.haze && live && animate?peak:0);
         if(colors.haze) {
             paint.setAlpha(Math.round(live?lastGlow:lastGlow+(glow-lastGlow)*finish.settle));
             canvas.save();

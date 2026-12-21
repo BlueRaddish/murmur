@@ -119,6 +119,7 @@ public class MainActivity extends Activity {
         column.setOrientation(LinearLayout.VERTICAL);
         scene.addView(column,new FrameLayout.LayoutParams(-1,-1));
         FrameLayout center=new FrameLayout(this);
+        center.setBackground(signal.spotlight);
         column.addView(center,new LinearLayout.LayoutParams(-1,-2,1));
         LinearLayout readout=new LinearLayout(this);
         readout.setOrientation(LinearLayout.VERTICAL);
