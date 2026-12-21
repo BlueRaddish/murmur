@@ -2233,6 +2233,24 @@ class AppWindow:
         lst.focus_set()
         lst.move(step)
 
+    def open_phone_prompt(self, item):
+        """Open a retained row on an explicit Lab tap. Only the PC can start drafting."""
+        if getattr(self,'editing',False) or getattr(self,'drafting',None) is not None:
+            return 'Finish the current edit or draft on the PC first.'
+        if getattr(self,'sheet_open',False):
+            return 'Close the engine settings on your PC first.'
+        fields = self.p_fields
+        if any(a.winfo_exists() and (a.value().strip() or assumed[0])
+               for a,assumed in zip(fields.get('answers',[]),fields.get('assume',[]))):
+            return 'Finish answering the prompt questions on your PC first.'
+        self._save_edits()
+        self.show()
+        if not any(it is item for it in self.history.items):
+            return 'This entry expired. Refresh history.'
+        self._select(item)
+        self.go('promptify')
+        return None
+
     def _to_promptify(self) -> None:
         """Ctrl+D in History: the same row in the Promptify view, drafting at once when it has
         no draft yet."""

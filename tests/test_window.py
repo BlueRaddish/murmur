@@ -1812,6 +1812,12 @@ dark.show()
 root.update()
 assert dark.pal["ink"] != win.pal["ink"] and W.lum(dark.pal["layer"]) < 0.1
 assert dark.foot_links == [], "footer links must be absent without `links`"
+dark.editing = True
+assert dark.open_phone_prompt(h2.items[-1])
+dark.editing = False
+assert dark.open_phone_prompt(h2.items[-1]) is None
+root.update()
+assert dark.view == "promptify" and dark.sel is h2.items[-1] and dark.drafting is None
 dark.win.destroy()
 
 big = W.AppWindow(root, fake_history(4), fresh_cfg(), lambda c: None, scale=1.5, theme="light")
