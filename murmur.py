@@ -795,6 +795,27 @@ class Murmur:
             take.base = base
         threading.Thread(target=self.handle, args=(audio, take), daemon=True).start()
 
+    def start_reply(self, deliver):
+        """Reserve an idle recorder. Never upgrade or reroute someone else's take."""
+        with self.ctl:
+            if (self.recording or self.pending or getattr(self, "_preparing", None)
+                    or self._voice_active() or getattr(self, "_remote_finishing", False)):
+                return None
+            self.start(persistent=True, delivery=deliver)
+            return self.take if self.recording else None
+
+    def reply_status(self, take, action=None):
+        """Only the owner can end this recording. Decoding can finish after navigation."""
+        with self.ctl:
+            if self.take is take and self.recording:
+                if action == "discard":
+                    self.discard()
+                elif action == "stop":
+                    self.stop()
+                else:
+                    return "recording"
+            return "decoding" if self.pending else "done"
+
     def toggle(self) -> None:
         """Tray menu: one click starts persistent, the next stops."""
         if self.recording or getattr(self, "_preparing", None) or getattr(self, "chord_arming", None):

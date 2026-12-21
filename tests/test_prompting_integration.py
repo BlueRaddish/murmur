@@ -19,4 +19,9 @@ with tempfile.TemporaryDirectory() as work, patch.object(promptify,'run_cli_engi
     result = promptify.draft(dict(prompt_engine='claude'),'Keep the short version.',workdir=work)
     assert result['prompts']==['Draft from the package.']
     assert 'Keep the short version.' in engine.call_args.args[1]
+    promptify.draft(dict(prompt_engine='claude'), 'Original', prompts=['User edit'],
+                    questions=[{'q':'Count?'},{'q':'Where?'}], answers='In src, five.',
+                    workdir=work)
+    msg = engine.call_args.args[1]
+    assert 'User edit' in msg and '2. Where?' in msg and '<spoken_reply>\nIn src, five.' in msg
 print('Murmur uses the installed Promptify package, rubric and provider hooks.')

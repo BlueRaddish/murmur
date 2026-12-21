@@ -942,7 +942,7 @@ win.e_days.focus_force()
 root.update()
 assert cfg["language"] is None and e.get() == "auto" and e.value() == ""
 
-# --- promptify: the two-pane view - states, chips, receive(), update, copy, persistence, keys -
+# --- promptify: the two-pane view - states, spoken replies, receive(), update, copy, persistence, keys -
 # connect.status / Login / forget_openrouter are faked: the real ones read credential files
 # (fine), open browsers and delete a key file (never here).
 import json as _json
@@ -1128,7 +1128,7 @@ assert Ep(win.l_draft, win.dpane) == px_(16) and bare(win.l_draft)
 assert settle(lambda: win.pstate == "draft"), win.pstate
 assert calls[-1]["text"] == win.sel["text"] and calls[-1]["prompts"] is None and calls[-1]["target"] == "code"
 F = win.p_fields
-assert F["text"].get("1.0", "end").strip() == "Do the thing." and len(F["answers"]) == 2
+assert F["text"].get("1.0", "end").strip() == "Do the thing." and len(F["questions"]) == 2 and F["reply"]
 assert win.sel["draft"]["prompts"] == ["Do the thing.", "Second ask."]
 assert win.b_main.f.cget("text") == "Copy prompt" and win.b_main.on and len(primaries()) == 1
 # the footer's `↵` names what the row's Return does - `copy prompt` now that the row has a
@@ -1155,8 +1155,8 @@ assert [foot.itemcget(i, "text") for i in win.caps_update] == ["Ctrl", "↵"]
 cap_imgs = [i for i in foot.find_withtag("caps") if foot.type(i) == "image"]
 assert foot.coords(cap_imgs[0])[0] == win.b_update.w + px_(8) and foot.coords(cap_imgs[0])[1] == lh_meta + px_(8) + px_(16)
 assert foot.winfo_height() == lh_meta + px_(8) + px_(32)
-q_l = F["chips"][0].master.winfo_children()[0]
-assert q_l.cget("text") == "How many?" and Ep(q_l, win.dpane) == px_(16) and bare(q_l)
+q_l = F["question_labels"][0]
+assert q_l.cget("text") == "1. How many?" and Ep(q_l, win.dpane) == px_(16) and bare(q_l)
 # the body's thumb lives in the pane's right padding: the prompt ends where the primary does
 assert edge(F["text"]) == edge(win.b_main.f) == edge(win.dpane) - px_(16), (edge(F["text"]), edge(win.b_main.f), edge(win.dpane))
 assert win.psb.winfo_reqwidth() == px_(4) + 2 and edge(win.psb.master) == edge(win.dpane)
@@ -1241,65 +1241,70 @@ PF.draft = fake_draft
 assert settle(lambda: win.b_eng.f.cget("text") == "Claude Code" and win.head_rows == 2)
 assert win.p_foot.itemcget(win.meta_items[0], "text") == "Drafted by Claude Code · "   # the room is back
 F = win.p_fields                                    # the cancel rebuilt the draft body
-# chips: a chip fills its answer and is the chosen one; typing something else un-chooses it;
-# the strip is ONE tab stop with a cursor
-strip, a0 = F["chips"][0], F["answers"][0]
-assert F["chips"][1] is None and [c.label for c in strip.chips] == ["3", "5"]
-assert a0.value() == "" and a0.get("1.0", "end-1c") == "Type an answer"
-strip.chips[1].cmd()
-root.update()
-assert a0.value() == "5" and strip.chips[1].is_chosen and not strip.chips[0].is_chosen
-assert strip.chips[1].w == strip.chips[1].pad * 2 + win.mf["body"].measure("5") + win.px(12)
-a0.set("6")
-assert not strip.chips[1].is_chosen and a0.value() == "6"
-strip.focus_force()
-root.update()
-strip.event_generate("<Right>")
-strip.event_generate("<space>")
-root.update()
-assert strip.kb[0] == 1 and a0.value() == "5" and strip.chips[1].is_chosen and win.win.focus_get() is a0
-strip.focus_force()
-root.update()
+# One editable take for the whole set, even on a legacy draft with options.
+assert "chips" not in F and win.b_record.f.cget("text") == "Record reply"
+assert F["question_labels"][1].cget("text") == "2. Where?"
+old_app, n_before = win.get_app, len(calls)
+class Voice:
+    state = "done"
+    def start_reply(self, deliver):
+        self.deliver, self.state = deliver, "recording"
+        return self
+    def reply_status(self, take, action=None):
+        assert take is self
+        if action:
+            self.state = "decoding" if action == "stop" else "done"
+        return self.state
+voice = Voice()
+win.get_app = lambda: None
+win._record_reply()
+assert not win.reply_capture and "unavailable" in win.reply_hint.cget("text")
+win.get_app = lambda: voice
+win._update()
+assert len(calls) == n_before and win.pstate == "draft"
+win.b_record.cmd()
+assert voice.state == "recording" and not win.b_update.on
+win._update()
+assert len(calls) == n_before and win.open_phone_prompt(win.sel)
 win._escape()
+assert voice.state == "done" and win.b_update.on and not win.reply_capture
+win._record_reply()
+win.go("settings")
+assert voice.state == "done" and not win.reply_capture
+win.go("promptify")
 root.update()
-assert win.win.focus_get() is win.plist            # Esc from the strip (a Frame, not a field) -> the list
-# a take that lands while an answer field has focus goes in at the caret; the placeholder is gone
-a1 = F["answers"][1]
+F = win.p_fields
+win._record_reply()
+win.b_record.cmd()
+assert not win.b_record.on and not win.b_update.on
+voice.state = "done"
+assert settle(lambda: win.b_record.on) and "No speech" in win.reply_hint.cget("text")
+win.b_record.cmd()
+win.b_record.cmd()
+voice.deliver("In the repo under src. Five.")
+voice.state = "done"
+assert settle(lambda: win.b_update.on)
+a1 = F["reply"]
+assert a1.value() == "In the repo under src. Five." and len(calls) == n_before
+assert win.open_phone_prompt(win.sel)
 a1.focus_force()
+a1.mark_set("insert", "end-1c")
 root.update()
-assert a1.get("1.0", "end-1c") == "" and a1.value() == ""
-assert win.receive("in the repo") and win.receive("under src") and a1.value() == "in the repo under src"
+assert win.receive("Actually six.") and a1.value().endswith("Five. Actually six.")
 win.plist.focus_force()
 root.update()
-assert not win.receive("nowhere") and a1.get("1.0", "end-1c") == "in the repo under src"
-# Assume: the button swaps the answer row for a covering bar, pass 2 carries the sentinel,
-# clicking the bar (or a chip picked later) hands the question back
-btn0, bar0, set0 = F["assume_ui"][0]
-assert F["assume"][0] == [False] and btn0.cmd is not None
-btn0.cmd()
-root.update()
-assert F["assume"][0] == [True] and bar0.winfo_ismapped() and not F["answers"][0].host.master.winfo_ismapped()
-calls.clear()
+assert not win.receive("nowhere")
+win.get_app = old_app
+_gate.clear()
+PF.draft = held_draft
 win._update()
-assert settle(lambda: win.pstate == "draft" and calls)
-assert calls[0]["answers"][0] == PF.ASSUME          # the sentinel, not the field text
-win._run_draft(win.p_item)                          # fresh pass 1: the questions come back
-assert settle(lambda: win.pstate == "draft" and win.p_fields.get("assume_ui"))
+assert win.pstate == "drafting"
+win._escape()
+_gate.set()
+assert settle(lambda: win.pstate == "draft" and not win.draft_thread.is_alive())
+PF.draft = fake_draft
 F = win.p_fields
-btn0, bar0, set0 = F["assume_ui"][0]
-set0(True)
-root.update()
-bar0.event_generate("<Button-1>")
-root.update()
-assert F["assume"][0] == [False] and not bar0.winfo_ismapped()
-strip0 = F["chips"][0]
-set0(True)
-root.update()
-strip0.chips[0].cmd()                               # a chip while assumed hands it back filled
-root.update()
-assert F["assume"][0] == [False] and F["answers"][0].value() == strip0.chips[0].label
-F["answers"][0].set("5")                            # restore the state the tests below built
-F["answers"][1].set("in the repo under src")
+assert F["reply"].value() == "In the repo under src. Five. Actually six."
 # the second prompt is reachable; a take into the prompt; edits ride along into pass 2
 win._switch_prompt(1)
 assert F["text"].get("1.0", "end").strip() == "Second ask."
@@ -1318,9 +1323,9 @@ win._update()
 root.update()
 assert win.pstate == "drafting" and not win.b_main.on and win.b_main.f.cget("text") == "Copy prompt"
 assert settle(lambda: win.pstate == "draft" and calls[-1]["prompts"] is not None)
-assert calls[-1]["prompts"] == ["Do the thing. Edited.", "Second ask."] and calls[-1]["answers"] == ["5", "in the repo under src"]
+assert calls[-1]["prompts"] == ["Do the thing. Edited.", "Second ask."] and calls[-1]["answers"] == "In the repo under src. Five. Actually six."
 assert calls[-1]["questions"][0]["q"] == "How many?"
-assert win.sel["draft"]["prompts"][0] == "Do the thing. Edited. (updated)" and not win.p_fields["answers"]
+assert win.sel["draft"]["prompts"][0] == "Do the thing. Edited. (updated)" and not win.p_fields["reply"]
 labels = [w.cget("text") for w in win.p_inner.winfo_children() if isinstance(w, tk.Label)]
 assert "No questions · the dictation was specific enough." in labels
 # Copy prompt: the clipboard, and the button says Copied at its held width
@@ -1466,12 +1471,10 @@ assert win.pstate == "drafting" and not win.b_main.on and win.b_main.f.cget("tex
 assert "claude" not in win.eng_err                     # the marker goes with the retry, not its result
 assert settle(lambda: win.pstate == "draft") and "claude" not in win.eng_err
 assert win.eng_dot.cget("image") == str(win.dot(8, 6, win.pal["ring"]))
-# the tab order: list → engine → segment → primary → Original › → 1 of 2 → prompt → chip strip →
-# answer → Assume → answer → Assume → Update prompt → (round to the list): nothing hidden, nothing twice
+# One recording control and one shared field in the tab order.
 F = win.p_fields
 want = [win.plist, win.b_eng.f, win.seg, win.b_main.f, win.b_orig.f, win.ctl["which"][0][0].master,
-        F["text"], F["chips"][0], F["answers"][0], F["assume_ui"][0][0].f, F["answers"][1],
-        F["assume_ui"][1][0].f, win.b_update.f, win.plist]
+        F["text"], win.b_record.f, F["reply"], win.b_update.f, win.plist]
 win.plist.focus_force()                              # the guarded ring (Tab), not Tk's raw one:
 root.update()                                        # covered views are mapped and Tk would walk them
 seen = []
@@ -1730,7 +1733,7 @@ win._open_note = lambda path: opened.append(path)
 chips_c[0].cmd()
 assert opened == ["1-Projects/x/README.md"]
 del win._open_note
-win.p_fields["answers"][0].set("five")
+win.p_fields["reply"].set("five")
 win._update()
 for _ in range(100):
     root.update()

@@ -1206,6 +1206,8 @@ class AppWindow:
         self._eng_cache = {}      # engine key -> (connection state, when): the sheet clears it
         self.pstate = "pick"      # ... and in which state (STATES)
         self.p_err = None         # (item, message) after a failed draft, until the next attempt
+        self.reply_capture = None
+        self.pending_reply = None  # in memory only, scoped to one draft while updating
         self.p_fields = {}        # the draft body's live widgets: prompts, questions, answers...
         self.eng_err = {}         # engine key -> its last failure message (the sheet shows it)
         self.logins = {}          # engine key -> {"login", "ev", "url"} while its sign-in runs
@@ -1229,6 +1231,7 @@ class AppWindow:
         self.win.focus_force()
 
     def hide(self) -> None:
+        self._cancel_reply()
         if self.win is not None:
             # no <Leave> is delivered to a withdrawn toplevel, so the wheel binding installed on
             # the root's "all" tag would outlive the window and scroll a canvas nobody can see
@@ -1875,6 +1878,8 @@ class AppWindow:
         changed (`p_memo`). Covered views are still in Tk's focus ring, so `_tab` keeps Tab
         inside the shown view. The nav: four `itemconfigure` rows and the bar's `coords` (or
         one `after` that starts its slide) - nothing else is added to a switch."""
+        if name != "promptify":
+            self._cancel_reply()
         self.view = name
         self._cancel(("blend", name))          # a hover frame due on the row just selected
         for n in self.nav:
@@ -2239,9 +2244,8 @@ class AppWindow:
             return 'Finish the current edit or draft on the PC first.'
         if getattr(self,'sheet_open',False):
             return 'Close the engine settings on your PC first.'
-        fields = self.p_fields
-        if any(a.winfo_exists() and (a.value().strip() or assumed[0])
-               for a,assumed in zip(fields.get('answers',[]),fields.get('assume',[]))):
+        reply = self.p_fields.get("reply")
+        if self.reply_capture or (reply and reply.winfo_exists() and reply.value()):
             return 'Finish answering the prompt questions on your PC first.'
         self._save_edits()
         self.show()
@@ -2539,6 +2543,7 @@ class AppWindow:
         self.jobs.clear()
 
     def _rebuild(self) -> None:
+        self._cancel_reply()
         geo, view, sel = self.win.geometry(), self.view, self.sel
         self._cancel_all()
         self.win.unbind_all("<MouseWheel>")
@@ -3273,7 +3278,7 @@ class AppWindow:
             return
         # the header ends where the body does: the body is capped at the measure (`_scroller`,
         # cap=True) with air at the right of a wide pane, and the primary shares that right
-        # edge - the Assumed bar, the prompt and the answer lines end at the primary's, never
+        # edge - the prompt and the reply field end at the primary's, never
         # short of it under the thumb. From here `w` is the capped width
         pad = self.px(SP[3])
         cap = min(w, self.measure + 2 * pad)
@@ -3404,14 +3409,14 @@ class AppWindow:
         self.eng_chev.configure(image=self.icon("chev", p["muted"]))   # rest: muted, named or not
 
     def _clear_body(self) -> None:
+        self._cancel_reply()
         for key in ("skel", "track"):            # the drafting body's pending skeleton / its loop
             self._cancel(key)
         self.skel_at = None
         for w in self.p_inner.winfo_children():
             w.destroy()
         self.p_inner.unbind("<Configure>")       # the wrap bindings of the labels just destroyed
-        self.p_fields = {"prompts": [], "questions": [], "answers": [], "chips": [], "cur": 0,
-                         "assume": [], "text": None}
+        self.p_fields = {"prompts": [], "questions": [], "cur": 0, "reply": None, "text": None}
 
     def _body_pick(self, it) -> None:
         self._line(self.p_inner, "Pick a dictation on the left." if self.history.items else
@@ -3427,8 +3432,7 @@ class AppWindow:
         them off the machine."""
         label = promptify.engine_spec(self.cfg)["label"]
         self._line(self.p_inner, f"Promptify sends this dictation to {label}.", "body")
-        self._line(self.p_inner, "Only the dictation you pick, only when you press Promptify. Engines "
-                   "sign in on their own; murmur keeps no keys.", "meta", pady=(self.px(SP[0]), 0))
+        self._line(self.p_inner, "Update prompt also sends your edited draft, questions and reviewed reply.", "meta", pady=(self.px(SP[0]), 0))
         if (self.cfg.get("vault_path") or "").strip():
             self._line(self.p_inner, "With your vault turned on, short excerpts from matching notes "
                        "travel with that one dictation too.", "meta", pady=(self.px(SP[0]), 0))
@@ -3545,7 +3549,7 @@ class AppWindow:
     def _body_draft(self, it) -> None:
         """The draft: the dictation folded behind "Original ›" (the work was made FROM it), the
         prompt as the hero - an editable Text on the bare ground, no card, no label - the
-        notes, one block per question (question · why · chips · an underlined answer), the
+        notes, open questions and one shared voice reply, the
         "Drafted by" meta and Update prompt."""
         p, px, pad, inner = self.pal, self.px, self.px(SP[3]), self.p_inner
         d, F = it["draft"], self.p_fields
@@ -3593,29 +3597,24 @@ class AppWindow:
         self.hairline(inner).pack(fill="x", padx=pad, pady=(px(SP[4]), 0))
         self._line(inner, f"Questions · {len(qs)}" if qs else
                    "No questions · the dictation was specific enough.", "meta", pady=(pad, 0))
-        for i, q in enumerate(qs):
-            blk = tk.Frame(inner, bg=p["layer"])
-            blk.pack(fill="x", padx=pad, pady=(px(SP[2]) if i == 0 else pad, 0))
-            l = tk.Label(blk, text=q["q"], font=self.F["body"], fg=p["ink"], bg=p["layer"],
-                         anchor="w", justify="left", bd=0, padx=0, pady=0)
-            l.pack(fill="x")
-            self._wrap(l, 0)
+        F["question_labels"] = []
+        for i, q in enumerate(qs, 1):
+            label = self._line(inner, f"{i}. {q['q']}", "body", pady=(px(SP[2]), 0))
+            F["question_labels"].append(label)
             if q.get("why"):
-                w = tk.Label(blk, text=q["why"], font=self.F["meta"], fg=p["muted"], bg=p["layer"],
-                             anchor="w", justify="left", bd=0, padx=0, pady=0)
-                w.pack(fill="x")
-                self._wrap(w, 0)
-            # the strip is made before the answer so Tab reaches the chips first
-            strip = tk.Frame(blk, bg=p["layer"], takefocus=1, highlightthickness=0,
-                             height=px(H_CHIP)) if q.get("options") else None
-            arow = tk.Frame(blk, bg=p["layer"])
-            a = self._uline(arow, "", (1, 3), "Type an answer")
-            if strip is not None:
-                self._chips(strip, q["options"], a)
-                strip.pack(fill="x", pady=(px(SP[1]), 0))
-            F["answers"].append(a)
-            F["chips"].append(strip)
-            self._assume(blk, arow, a)     # packs the button, then the expanding field
+                self._line(inner, q["why"], "meta", pady=(px(SP[0]), 0))
+        if qs:
+            row = tk.Frame(inner, bg=p["layer"])
+            row.pack(fill="x", padx=pad, pady=(pad, 0))
+            self.b_record = _Btn(self, row, "Record reply", self._record_reply, kind="secondary")
+            self.b_record.f.pack(side="left")
+            self.reply_hint = self._line(inner, "Answer in one take, in any order. Review before updating.",
+                                         "meta", pady=(px(SP[1]), 0))
+            reply = F["reply"] = self._uline(inner, "", (2, 8), "Your transcript or typed reply")
+            reply.host.pack(fill="x", padx=pad)
+            if self.pending_reply and self.pending_reply[0] is d:
+                reply.set(self.pending_reply[1])
+                self.pending_reply = None
         # the foot: the "Drafted by" meta line (its model id in mono), 8 under it Update prompt
         # with its chord `Ctrl` `↵` 8 after (so the footer need not list it). ONE canvas - the
         # texts and the caps are items, the button is placed on it (the History action row's
@@ -3768,108 +3767,54 @@ class AppWindow:
         self.win.after_idle(fit)
         return t
 
-    def _assume(self, blk, arow, a) -> None:
-        """The deliberate way to defer a question: Assume hands it to the engine, which picks
-        the most consistent reading and writes an Assumed line into the prompt. On, a tint bar
-        covers the whole answer row; clicking it (or Space) hands the question back."""
-        p, px = self.pal, self.px
-        on = [False]
-        self.p_fields["assume"].append(on)
-        # the button first: a packed-earlier expanding field would leave it no cavity at all
-        btn = _Btn(self, arow, "Assume", lambda: set_on(True), kind="text")
-        btn.f.pack(side="right", anchor="s", padx=(px(SP[1]), 0), pady=(0, px(2)))
-        a.host.pack(side="left", fill="x", expand=True)
-        BAR_TEXT = "Assumed · the engine decides and says so · click to answer instead"
-        # a canvas, not a compound Label: the text sits on the left at the 12 px inset whatever
-        # the width (a Label centred it over the image once it fit - the one centred text in
-        # the app - and left it only when ellipsized)
-        bar = tk.Canvas(blk, height=px(H_CTL), bg=p["layer"], highlightthickness=0, bd=0,
-                        cursor="hand2", takefocus=1)
-        bar.i_bg = bar.create_image(0, 0, anchor="nw")
-        bar.i_text = bar.create_text(px(SP[2]), px(H_CTL) // 2, anchor="w", text=BAR_TEXT,
-                                     font=self.F["meta"], fill=p["ink"])
+    def _record_reply(self):
+        if self.reply_capture:
+            self._poll_reply("stop")
+            return
+        app = self.get_app()
+        parts = []
+        take = app.start_reply(parts.append) if app else None
+        if take is None:
+            self.reply_hint.configure(text="Microphone unavailable. Check your input or type a reply.")
+            return
+        self.reply_capture = app, take, parts
+        self.b_update.enable(False)
+        self._poll_reply()
 
-        def paint(e=None):
-            w = bar.winfo_width()
-            if w > 1:
-                bar.itemconfigure(bar.i_bg, image=self.rr(w, px(H_CTL), px(R_CTL), p["tint"], p["layer"]))
-                bar.itemconfigure(bar.i_text, text=ellipsize(self.mf["meta"], BAR_TEXT, w - 2 * px(SP[2])))
+    def _poll_reply(self, action=None):
+        self._cancel("reply")
+        app, take, parts = self.reply_capture
+        state = app.reply_status(take, action)
+        if state == "done":
+            self._finish_reply(parts)
+            return
+        live = state == "recording"
+        self.b_record.text("Stop recording" if live else "Transcribing…", hold=False)
+        self.b_record.enable(live)
+        self.reply_hint.configure(text="Recording · Esc to discard" if live else "Preparing your reply…")
+        self.jobs["reply"] = self.win.after(120, self._poll_reply)
 
-        bar.bind("<Configure>", paint)
+    def _cancel_reply(self):
+        if self.reply_capture:
+            self._cancel("reply")
+            app, take, _ = self.reply_capture
+            app.reply_status(take, "discard")
+            self._finish_reply(None)
 
-        def set_on(v):
-            if on[0] == bool(v):
-                return
-            on[0] = bool(v)
-            if on[0]:
-                arow.pack_forget()
-                bar.pack(fill="x", pady=(px(SP[1]), 0))
-                bar.focus_set()
-            else:
-                bar.pack_forget()
-                arow.pack(fill="x", pady=(px(SP[1]), 0))
-                a.focus_set()
-
-        for seq in ("<Button-1>", "<space>", "<Return>"):
-            bar.bind(seq, lambda e: set_on(False))
-
-        def changed(prev=a.changed):     # a chip picked while assumed hands the question back
-            if on[0] and a.value():
-                set_on(False)
-            prev()
-
-        a.changed = changed
-        self.p_fields.setdefault("assume_ui", []).append((btn, bar, set_on))
-        arow.pack(fill="x", pady=(px(SP[1]), 0))
-
-    def _chips(self, strip, options, answer) -> tk.Frame:
-        """A question's options as chips in `strip` (a focusable Frame), wrapping. ONE tab stop
-        for the strip: Left/Right move a cursor that wears the ring, Space/Return pick - which
-        writes the chip's text into the answer and focuses it. The chosen chip is the one whose
-        text IS the answer: derived from the field every time it changes, never stored, so
-        typing something else un-chooses it."""
-        gap = self.px(SP[1])
-        kb = [0, False]                                   # cursor index, strip has focus
-        chips = [_Chip(self, strip, o, lambda o=o: pick(o)) for o in options]
-
-        def flow(e=None):
-            w = strip.winfo_width()
-            if w <= 1:
-                return
-            x = y = 0
-            h = chips[0].h
-            for c in chips:
-                if x and x + c.w > w:
-                    x, y = 0, y + h + gap
-                c.f.place(x=x, y=y)
-                x += c.w + gap
-            strip.configure(height=y + h)
-
-        def paint():
-            cur = answer.value()
-            for i, c in enumerate(chips):
-                c.chosen(c.label == cur)
-                c._ring(kb[1] and i == kb[0])
-            flow()
-
-        def pick(o):
-            answer.set(o)
-            answer.focus_set()
-
-        def cursor(step):
-            kb[0] = (kb[0] + step) % len(chips)
-            paint()
-        strip.bind("<Configure>", flow)
-        for k, fn in (("<Left>", lambda e: cursor(-1)), ("<Right>", lambda e: cursor(1)),
-                      ("<space>", lambda e: pick(options[kb[0]])),
-                      ("<Return>", lambda e: pick(options[kb[0]])),
-                      ("<FocusIn>", lambda e: (kb.__setitem__(1, True), paint())),
-                      ("<FocusOut>", lambda e: (kb.__setitem__(1, False), paint())),
-                      ("<Control-Return>", lambda e: (self._update(), "break")[1])):
-            strip.bind(k, fn)
-        strip.chips, strip.kb, answer.changed = chips, kb, paint
-        paint()
-        return strip
+    def _finish_reply(self, parts):
+        self.reply_capture = None
+        self.b_record.text("Record reply", hold=False)
+        self.b_record.enable(True)
+        self.b_update.enable(True)
+        if parts:
+            field = self.p_fields["reply"]
+            field.set(" ".join(filter(None, [field.value(), *parts])))
+            field.mark_set("insert", "end-1c")
+            field.see("insert")
+            self.reply_hint.configure(text="Review your reply, then choose Update prompt.")
+        else:
+            self.reply_hint.configure(text="Recording discarded." if parts is None else
+                                      "No speech received. Record again or type a reply.")
 
     # --- drafting ----------------------------------------------------------------------------
     def promptify(self) -> None:
@@ -3980,6 +3925,9 @@ class AppWindow:
         if not (self.win and self.win.winfo_exists()):
             return
         self._stop_draft()
+        if self.pending_reply and self.pending_reply[0] is it.get("draft"):
+            self.pending_reply = None
+        self.last_call = None
         it["draft"] = res                   # the draft lives on the History entry, on disk
         self.history.save()
         self.eng_err.pop(res.get("engine"), None)
@@ -4034,7 +3982,9 @@ class AppWindow:
             1500, lambda: self.pstate == "draft" and self.b_main.text("Copy prompt"))
 
     def _update(self) -> None:
-        """Pass 2 with the answers as they stand; with none given, pass 1 again."""
+        """Send the reviewed reply as one take. Never re-draft over unanswered edits."""
+        if self.reply_capture:
+            return
         if self.drafting is not None or self.pstate != "draft":
             return
         ok, _ = promptify.available(self.cfg)
@@ -4043,12 +3993,16 @@ class AppWindow:
             return
         self._save_edits()
         F = self.p_fields
-        answers = [promptify.ASSUME if on[0] else a.value()
-                   for a, on in zip(F["answers"], F["assume"]) if a.winfo_exists()]
-        if any(answers):
-            self._run_draft(self.p_item, list(F["prompts"]), list(F["questions"]), answers)
-        else:
+        if F["reply"] is None:
             self._run_draft(self.p_item)
+            return
+        reply = F["reply"].value()
+        if not reply:
+            self.reply_hint.configure(text="Record or type a reply before updating.")
+            F["reply"].focus_set()
+            return
+        self.pending_reply = self.p_item["draft"], reply
+        self._run_draft(self.p_item, list(F["prompts"]), list(F["questions"]), reply)
 
     def _plist_go(self) -> None:
         """Return / double-click on a dictation: its prompt to the clipboard, or a draft."""
@@ -4078,10 +4032,13 @@ class AppWindow:
     def _escape(self) -> None:
         """Esc, one step back at a time: the sheet closes; a draft in progress is cancelled; a
         filter with text under the caret is cleared (as any search field); a field - or
-        anything in the Promptify detail pane, chip strips and header buttons included - hands
+        anything in the Promptify detail pane, header buttons included - hands
         focus back to the view's list; the Clear confirm is dismissed; a filter with text left
         behind is cleared; and with nothing left to undo the window hides (the footers' "Esc
         close")."""
+        if self.reply_capture:
+            self._cancel_reply()
+            return
         if self.view == "promptify":
             if self.sheet_open:
                 self._close_sheet()
@@ -4135,6 +4092,7 @@ class AppWindow:
         self.ec, self.esb, self.e_inner = self._scroller(box, self.srule)
 
     def _open_sheet(self) -> None:
+        self._cancel_reply()
         self._eng_cache.clear()
         self.sheet_open = True
         self.draft_f.grid_remove()

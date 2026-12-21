@@ -362,6 +362,27 @@ text = m2.transcribe(audio)
 print("transcribed:", text)
 assert "rebase" in text.lower() and "main" in text.lower(), text
 assert m2.transcribe(np.zeros(100, dtype=np.float32)) == ""  # too short -> ignored
+# Exercise the real speech worker with a synthetic recording and the reply-only route.
+m2.cfg["streaming"] = False
+m2.recorder = FakeRec()
+m2.recorder.stop = lambda: (audio, 0)
+delivered, escaped = [], []
+m2.on_text = escaped.append
+m2.typist = type("NoPaste", (), {"type": staticmethod(escaped.append)})()
+take = m2.start_reply(delivered.append)
+assert take and m2.start_reply(escaped.append) is None
+assert m2.reply_status(take) == "recording"
+m2.reply_status(take, "stop")
+import time
+until = time.monotonic() + 30
+while m2.reply_status(take) == "decoding" and time.monotonic() < until:
+    time.sleep(.03)
+assert delivered == [text] and not escaped, (delivered, escaped)
+second = m2.start_reply(delivered.append)
+assert second and m2.reply_status(take, "discard") == "done" and m2.recording
+assert m2.reply_status(second, "discard") == "done" and not m2.recording
+assert delivered == [text]
+print("spoken reply delivered once, no paste or history")
 del m2  # release the real Whisper model before the later multi-process checks
 os.remove(p); os.remove(wav)
 print("all checks passed")

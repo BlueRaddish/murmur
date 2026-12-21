@@ -85,7 +85,7 @@ before it reaches you. Ordinary murmur dictation runs without a server:
 - **Nothing rewrites you.** What Whisper hears is what gets typed, technical terms included.
 - **Promptify, opt-in:** the Promptify button (below) sends *that one dictation* to an LLM
   you choose, on your own login, and only when you press it. The transcript itself is never
-  changed, and the log still records timings, never text.
+  changed. **Update prompt** sends the follow-up described below.
 - **RaddishHub input, optional plugin:** murmur can send assistant commands to the Hub running
   on this computer without typing or changing your clipboard. Hub owns the assistant, voice
   replies, model settings and command receipts. Its local mode uses murmur's Whisper input;
@@ -216,11 +216,13 @@ only.
 **Promptify** - open the Promptify section (or press Promptify / Ctrl+D on a History entry)
 to turn a rambling take into a prompt for Claude: the goal first, in your words, your terms
 and decisions kept verbatim, musings kept as open points, and at most three questions about
-the things only you can answer (scope, which repo, how many, what "done" looks like). Answer
-by clicking a chip, typing, or holding the chord and talking into the field - or press
-**Assume** and the engine decides that one itself and says what it assumed; Update prompt
-folds the answers in; Copy prompt, paste into Claude Code (or claude.ai - the toggle changes
-how references to "the repo" are handled). The draft stays on the entry. One take is one
+the things only you can answer (scope, which repo, how many, what "done" looks like). Select
+**Record reply**, answer the questions in one take in any order, then select **Stop recording**.
+Murmur transcribes locally into a single editable field. You can type there, too. Esc
+discards the current recording. **Update prompt** sends the original dictation, previous
+draft, questions, reviewed reply and any attached context to the selected engine.
+Unanswered details stay open. **Copy prompt** copies the result for Claude Code or claude.ai
+(the toggle changes how references to "the repo" are handled). The draft stays on the entry. One take is one
 prompt; if you'd rather have unrelated asks in a single take come out as separate prompts,
 turn on Split into prompts in Promptify > Engines.
 
