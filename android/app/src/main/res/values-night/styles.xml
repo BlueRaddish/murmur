@@ -1,7 +1,1 @@
-<resources>
-    <color name="canvas">#0D1713</color><color name="paper">#1C2821</color><color name="ink">#F0F5F1</color><color name="muted">#B1C1B6</color><color name="accent">#70C894</color>
-    <color name="onAccent">#0B2017</color><color name="stop">#FF979B</color><color name="soft">#21392D</color>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item><item name="android:colorAccent">@color/accent</item><item name="android:windowLightStatusBar">false</item><item name="android:statusBarColor">@color/canvas</item><item name="android:navigationBarColor">@color/canvas</item><item name="android:windowLightNavigationBar">false</item>
-    </style>
-</resources>
+<resources><!-- The companion uses the same dark palette in both system modes. --></resources>

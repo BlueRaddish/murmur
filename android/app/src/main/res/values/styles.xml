@@ -1,7 +1,20 @@
 <resources>
-    <color name="canvas">#F6F9F6</color><color name="paper">#FFFFFF</color><color name="ink">#17241E</color><color name="muted">#53655B</color><color name="accent">#136C46</color>
-    <color name="onAccent">#FFFFFF</color><color name="stop">#B12C36</color><color name="soft">#E3EFE7</color>
-    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item><item name="android:colorAccent">@color/accent</item><item name="android:windowLightStatusBar">true</item><item name="android:statusBarColor">@color/canvas</item><item name="android:navigationBarColor">@color/canvas</item><item name="android:windowLightNavigationBar">true</item><item name="android:windowActionModeOverlay">true</item>
+    <color name="canvas">#090D10</color>
+    <color name="paper">#151D21</color>
+    <color name="ink">#F2F6F6</color>
+    <color name="muted">#A5B3B9</color>
+    <color name="accent">#8EE2B9</color>
+    <color name="onAccent">#0B211B</color>
+    <color name="stop">#FF958A</color>
+    <color name="soft">#1B322B</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/canvas</item>
+        <item name="android:navigationBarColor">@color/canvas</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>
