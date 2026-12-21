@@ -3,29 +3,61 @@ const el = id => document.getElementById(id);
 const action=el('action'), leave=el('leave'), heading=document.querySelector('h1');
 const token=location.hash.slice(1);
 history.replaceState(null,'',location.pathname);
-const idle=[6,14,28,45,23,12,33,56,31,18,8,16,7,4], levels=idle.map(()=>0);
-const bars=idle.map((_,i)=>[-1,1].map(side=>{
-  const line=document.createElementNS('http://www.w3.org/2000/svg','line');
-  line.setAttribute('x1',side*(60+8*i));line.setAttribute('x2',side*(60+8*i));
-  line.setAttribute('opacity',.90-.047*i);el('bars').appendChild(line);return line;
-}));
+const sheet=el('device'), label=el('label'), reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+el('host').textContent=location.hostname;
+el('devices').onclick=()=>sheet.showModal();
+el('done').onclick=()=>sheet.close();
+sheet.onclick=e=>{
+  if(e.target!==sheet)return;
+  const r=sheet.getBoundingClientRect();
+  if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)sheet.close();
+};
+
+// Idle is a still illustration. During a take only measured levels scroll past the baseline.
+const bars=Array.from({length:65},(_,i)=>{
+  const bar=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  bar.setAttribute('x',i*6+1.35);
+  bar.setAttribute('width',3.3);
+  bar.setAttribute('rx',1.65);
+  el('bars').appendChild(bar);
+  return bar;
+});
+const levels=bars.map(()=>0);
+const idle=bars.map((_,i)=>{
+  const crest=(x,w)=>Math.exp(-(((i-x)/w)**2));
+  const envelope=8+31*crest(12,6)+19*crest(26,3)+46*crest(43,7)+14*crest(57,5);
+  return 3+envelope*(.5+.5*Math.sin(i*1.16+.85*Math.sin(i*.78))**2);
+});
 function plot(data){
-  data.forEach((h,i)=>bars[i].forEach(line=>{
-    line.setAttribute('y1',-h/2);line.setAttribute('y2',h/2);
-  }));
+  data.forEach((h,i)=>{
+    bars[i].setAttribute('y',100-h);
+    bars[i].setAttribute('height',h+2);
+  });
 }
 plot(idle);
 let ws,ctx,current,source,node,mic,timer,watchdog,requestTimer,started,linked=false,finished=false;
-function show(title,hint,label,live=false){
+function show(title,hint,text,live=false){
   clearTimeout(requestTimer);
+  document.body.classList.remove('invited');
+  document.body.classList.toggle('linked',linked);
+  document.body.classList.toggle('ready',linked && !current);
   document.body.classList.toggle('live',live);
   heading.textContent=title;el('hint').textContent=hint;
-  el('badge').textContent=live?'●  Live':linked?'●  Linked':'Mic off';
-  action.disabled=!label;action.textContent=label || 'Please wait…';
-  leave.disabled=!linked;
-  if(!live){el('clock').textContent='';plot(idle)}
+  el('badge').textContent=live?'Connected · Recording':linked?'Connected · Mic off':'Mic off';
+  action.disabled=!text;label.textContent=text || 'Please wait…';
+  leave.hidden=!linked;
+  el('warning').hidden=!current;
+  if(!live){
+    el('clock').textContent='';
+    el('haze').style.opacity='';
+    plot(idle);
+  }else{
+    levels.fill(3);
+    plot(levels);
+    if(sheet.open)sheet.close();
+  }
 }
-function ready(hint='Tap Record here or hold Ctrl + Win on your PC.'){
+function ready(hint='Tap Record or hold Ctrl + Win on your PC.'){
   show('Ready to record',hint,'Record');
 }
 function release(){
@@ -37,6 +69,7 @@ function release(){
 }
 function closeLink(reason){
   if(finished)return;
+  if(sheet.open)sheet.close();
   finished=true;linked=false;clearTimeout(watchdog);release();
   if(ws)ws.close();if(ctx)ctx.close().catch(()=>{});
   show('Disconnected',reason+' Start a new browser link in Murmur on your PC.',null);
@@ -70,7 +103,7 @@ async function start(id){
     source=ctx.createMediaStreamSource(mic);
     node=ctx.createScriptProcessor(1024,1,1);
     const uuid=Uint8Array.from(id.replaceAll('-','').match(/../g),x=>parseInt(x,16));
-    let phase=0,sum=0,count=0,lastPlot=0;
+    let phase=0,sum=0,count=0,lastPlot=0,peak=0;
     node.onaudioprocess=e=>{
       if(current!==id)return;
       const input=e.inputBuffer.getChannelData(0), packet=new Uint8Array(16+input.length*2);
@@ -85,15 +118,22 @@ async function start(id){
         }
       }
       if(pos>16)send(2,packet.subarray(0,pos));
-      if(performance.now()-lastPlot>70){
-        lastPlot=performance.now();
-        levels.pop();levels.unshift(2+74*Math.min(1,Math.sqrt(12*Math.sqrt(energy/input.length))));
+      if(current!==id)return;
+      peak=Math.max(peak,Math.sqrt(energy/input.length));
+      const now=performance.now();
+      if(now-lastPlot>=(reduceMotion.matches?240:38)){
+        lastPlot=now;
+        // A logarithmic scale keeps quiet speech legible without flattening normal peaks.
+        const volume=Math.min(1,Math.log1p(peak*72)/Math.log(73));
+        levels.shift();levels.push(3+92*volume);
+        el('haze').style.opacity=.65+.35*volume;
         plot(levels);
+        peak=0;
       }
     };
     source.connect(node);node.connect(ctx.destination);
     started=performance.now();command('started',{id});
-    show('Recording','Keep this page open. Stop to transcribe on your PC.','Stop & transcribe',true);
+    show('Recording','Keep this page open while you dictate.','Stop & transcribe',true);
     function update(){
       const seconds=Math.floor((performance.now()-started)/1000);
       if(seconds>=1800){failed(id,'30-minute recording limit reached.');return}
@@ -139,11 +179,10 @@ function connect(){
 action.onclick=()=>{
   if(!linked){connect();return}
   action.disabled=true;
-  if(current){command('request_stop');action.textContent='Stopping…'}
-  else{ctx.resume().catch(()=>{});command('request_start');action.textContent='Starting…'}
+  if(current){command('request_stop');label.textContent='Stopping…'}
+  else{ctx.resume().catch(()=>{});command('request_start');label.textContent='Starting…'}
   requestTimer=setTimeout(()=>{if(linked && action.disabled)closeLink('Recording request timed out.')},7000);
 };
-el('art').onclick=()=>{if(linked)action.click()};
 leave.onclick=()=>closeLink('Microphone off.');
 window.addEventListener('pagehide',()=>closeLink('Page closed.'));
 document.addEventListener('visibilitychange',()=>{if(document.hidden && current)closeLink('Recording cancelled when the page was hidden.')});
