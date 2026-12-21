@@ -14,6 +14,16 @@ final class SignalView extends View {
     private final float density;
     private float[] heights=new float[0], speeds=new float[0], resting=new float[0];
     private boolean live,busy;
+    private final FinishMotion finish=new FinishMotion();
+    private int leftColor,rightColor,buttonColor;
+    private long lastCompletion;
+    private boolean wasConnected;
+    private float lastGlow=65;
+    private android.graphics.drawable.GradientDrawable button;
+    void setButton(android.graphics.drawable.GradientDrawable background) {
+        button=background;
+        invalidate();
+    }
     private float step,reach,baseline;
     private int navigationInset;
     private long lastFrame;
@@ -47,7 +57,12 @@ final class SignalView extends View {
         if(getHeight()==0 || getWidth()==0) return;
         baseline=getHeight()-navigationInset;
         reach=Math.max(1,getHeight()*.49f-navigationInset);
-        int a=busy?colors.busy:colors.record, b=busy?Color.WHITE:colors.busy;
+        gradients(colors.record,colors.busy);
+        invalidate();
+    }
+
+    private void gradients(int a,int b) {
+        leftColor=a; rightColor=b; buttonColor=PhonePalette.readable(a);
         hazeLeft=new RadialGradient(.21f,1f,.86f,a,a&0xffffff,Shader.TileMode.CLAMP);
         hazeRight=new RadialGradient(.88f,1.06f,.78f,b,b&0xffffff,Shader.TileMode.CLAMP);
         // Preserve the two PC hues. Lift unusually dark choices just enough to read.
@@ -57,16 +72,23 @@ final class SignalView extends View {
         Shader mask=new LinearGradient(0,baseline,0,baseline-reach,
                 new int[]{0x70ffffff,0xfaffffff,0xffffffff},new float[]{0,.32f,1},Shader.TileMode.CLAMP);
         bars=new ComposeShader(mask,tint,PorterDuff.Mode.SRC_IN);
-        invalidate();
     }
-    void sample(boolean recording,boolean transcribing,PhonePalette incoming) {
-        if(busy!=transcribing || colors!=incoming) {
-            busy=transcribing; colors=incoming; palette();
-        }
-        if(live!=recording) {
+    private static int blend(int a,int b,float t) {
+        float s=1-t;
+        return Color.rgb(Math.round(Color.red(a)*s+Color.red(b)*t),
+                         Math.round(Color.green(a)*s+Color.green(b)*t),
+                         Math.round(Color.blue(a)*s+Color.blue(b)*t));
+    }
+    void sample(boolean recording,boolean transcribing,PhonePalette incoming,long completed,boolean connected) {
+        finish.update(SystemClock.elapsedRealtime(),recording,transcribing,completed,connected);
+        if(busy!=transcribing || colors!=incoming || live!=recording || wasConnected!=connected || lastCompletion!=completed) {
+            wasConnected=connected; lastCompletion=completed;
+            busy=transcribing; colors=incoming;
+            if(recording && !live) {
+                lastFrame=0;
+                Arrays.fill(heights,0); Arrays.fill(speeds,0);
+            }
             live=recording;
-            lastFrame=0;
-            Arrays.fill(heights,0); Arrays.fill(speeds,0);
             invalidate();
         }
     }
@@ -99,10 +121,19 @@ final class SignalView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if(bars==null) return;
-        boolean animate=live && ValueAnimator.areAnimatorsEnabled();
+        boolean animate=ValueAnimator.areAnimatorsEnabled();
+        boolean settling=finish.frame(SystemClock.elapsedRealtime(),animate,busy);
+        int a=blend(blend(colors.record,colors.busy,finish.amber),0xff8ee2b9,finish.mint);
+        int b=blend(blend(colors.busy,Color.WHITE,finish.amber),0xff62dab6,finish.mint);
+        if(a!=leftColor || b!=rightColor) gradients(a,b);
+        if(button!=null && (button.getColor()==null ||
+                button.getColor().getDefaultColor()!=buttonColor))
+            button.setColor(buttonColor);
         float peak=live?advance(animate):0;
+        if(live) lastGlow=animate?52+78*peak:65;
+        float glow=65+40*finish.amber+66*finish.mint;
         if(colors.haze) {
-            paint.setAlpha(animate?(int)(52+78*peak):65);
+            paint.setAlpha(Math.round(live?lastGlow:lastGlow+(glow-lastGlow)*finish.settle));
             canvas.save();
             canvas.scale(getWidth(),getHeight());
             paint.setShader(hazeLeft); canvas.drawRect(0,0,1,1,paint);
@@ -110,14 +141,15 @@ final class SignalView extends View {
             canvas.restore();
         }
         paint.setShader(bars);
-        paint.setAlpha(live?255:205);
+        paint.setAlpha(live?255:Math.round(205+50*Math.max(1-finish.settle,finish.amber+finish.mint)));
         float half=step*.30f;
         for(int i=0;i<heights.length;i++) {
             float x=(i+.5f)*step;
-            float top=baseline-2*density-(live?heights[i]:resting[i])*reach;
+            float height=live?heights[i]:heights[i]+(resting[i]-heights[i])*finish.settle;
+            float top=baseline-2*density-height*reach;
             canvas.drawRoundRect(x-half,top,x+half,baseline+half,half,half,paint);
         }
-        if(live && isShown()) {
+        if((live || settling) && isShown()) {
             if(animate) postInvalidateOnAnimation();
             else postInvalidateDelayed(220);
         }

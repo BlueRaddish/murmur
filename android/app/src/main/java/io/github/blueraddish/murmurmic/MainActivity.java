@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         d.setColor(color); d.setCornerRadius(dp(radius));
         return d;
     }
-    Drawable ripple(int bg,int fg,int radius) {
+    RippleDrawable ripple(int bg,int fg,int radius) {
         GradientDrawable base=plate(bg,radius);
         return new RippleDrawable(ColorStateList.valueOf((fg&0x00ffffff)|0x32000000),base,plate(Color.WHITE,radius));
     }
@@ -287,7 +287,7 @@ public class MainActivity extends Activity {
         String status=MicService.status, problem=MicService.problem.isEmpty()?localError:MicService.problem;
         boolean busy=linked && !live && problem.isEmpty() && MicService.transcribing;
         PhonePalette colors=linked?MicService.palette:PhonePalette.DEFAULT;
-        signal.sample(live,busy,colors);
+        signal.sample(live,busy,colors,MicService.completedAt,linked && problem.isEmpty());
         if(live) {
             long s=Math.max(0,now-MicService.startedAt)/1000;
             String elapsed=String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);
@@ -348,7 +348,9 @@ public class MainActivity extends Activity {
         primary.setText(pendingUntil==0?action:pendingStart?"Starting…":"Stopping…");
         int fg=0xff090d10;
         primary.setTextColor(fg);
-        primary.setBackground(ripple(tint,fg,50));
+        RippleDrawable background=ripple(tint,fg,50);
+        primary.setBackground(background);
+        signal.setButton((GradientDrawable)background.getDrawable(0));
         Drawable symbol=null;
         if(glyph!=0 && pendingUntil==0) {
             symbol=getDrawable(glyph).mutate(); symbol.setTint(fg);
