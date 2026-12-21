@@ -31,13 +31,16 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.3.3 keeps a dark background in both system themes. Tap the computer
-icon at the top right to scroll through paired devices, check the selection or
-disconnect. The lower button changes from **Connect** to **Record** when the PC
+Murmur Mic 0.3.4 starts in dark mode. Tap the sun or moon at the top right
+to switch between light and dark, even while recording. Android saves the
+preference separately for Mic and Lab. The browser remembers the choice at
+the same address when local storage is available. A new pairing port may
+start in dark mode. Tap the computer icon immediately to the left to scroll
+through paired devices, check the selection or disconnect. The lower button changes from **Connect** to **Record** when the PC
 accepts the link. During recording, the timer sits in a soft spotlight
-with two faint rings that follow your voice. The status stays centered
-while **Stop & transcribe** remains near your thumb. Turn off haze on the
-PC to hide the spotlight. Reduced motion disables the rings.
+with a gradual rise and fall in brightness. The status stays centered while
+**Stop & transcribe** remains near your thumb. Turn off haze on the PC to
+hide the spotlight. The glow responds more slowly than the live bars.
 The bars stay in place. Each responds to a range of frequencies, with a
 quick rise and a slower return to the bottom as speech fades. The haze
 responds to loudness. When the mic is off the resting pattern stays still.
@@ -159,6 +162,8 @@ javac -d build/checks app/src/main/java/io/github/blueraddish/murmurmic/VoiceBan
 java -cp build/checks io.github.blueraddish.murmurmic.VoiceBandsCheck
 javac -d build/checks app/src/main/java/io/github/blueraddish/murmurmic/FinishMotion.java checks/FinishMotionCheck.java
 java -cp build/checks io.github.blueraddish.murmurmic.FinishMotionCheck
+javac -d build/checks app/src/main/java/io/github/blueraddish/murmurmic/Glow.java checks/GlowCheck.java
+java -cp build/checks io.github.blueraddish.murmurmic.GlowCheck
 ```
 
 For visual acceptance, change both colors and toggle haze on a connected PC.
@@ -167,8 +172,10 @@ pause. Look for distinct peaks rising and falling at fixed positions, then a
 quiet baseline. Stop a take, check that processing and completion are distinct,
 then start a fresh take during the fade. Verify that the timer is centered
 between the header and controls and that the button stays in reach. Check
-that disabling haze clears the center glow and that reduced motion hides
-both rings. Repeat on a narrow browser viewport.
+that disabling haze clears the center glow. Toggle the theme twice during
+one take and verify the timer and audio continue without restarting. Check
+the picker and Lab history in light mode. Repeat with reduced motion and
+on a narrow browser viewport.
 
 Run `python tests/test_phone_library.py` for Lab access and retention checks.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
