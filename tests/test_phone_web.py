@@ -40,7 +40,8 @@ async def reject_invalid_invites(stream):
             assert exc.rcvd and exc.rcvd.code==1000
         else:raise AssertionError('Unauthenticated client accepted')
 
-def check(engine,folder,output):
+def check(engine,folder,output,light=False):
+    name=engine.name+('-light' if light else '')
     stream=BrowserStream(folder)
     phone=Companion()
     phone.set_palette('#fec987','#8db9fc',True)
@@ -90,9 +91,38 @@ def check(engine,folder,output):
         page.set_default_timeout(8500)
         page.goto(stream.url)
         assert not page.evaluate('location.hash')
-        def screen(state):
+        theme=page.locator('#theme')
+        assert theme.get_attribute('aria-label')=='Switch to light mode'
+        if light:
+            theme.tap()
+            # Reload the invitation on the same origin before pairing.
+            page.goto('about:blank')
+            page.goto(stream.url)
+            assert theme.get_attribute('aria-label')=='Switch to dark mode'
+        def screen(state,bright=light):
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            assert page.evaluate("getComputedStyle(document.body).backgroundColor==='rgb(9, 13, 16)'")
+            assert theme.get_attribute('aria-label')==('Switch to dark mode' if bright else 'Switch to light mode')
+            assert page.evaluate("getComputedStyle(document.body).backgroundColor")==(
+                'rgb(244, 247, 248)' if bright else 'rgb(9, 13, 16)')
+            assert page.evaluate("getComputedStyle(document.documentElement).colorScheme")==('light' if bright else 'dark')
+            assert page.locator('meta[name=theme-color]').get_attribute('content')==('#f4f7f8' if bright else '#090d10')
+            assert page.locator('#moon' if bright else '#sun').is_visible()
+            assert page.evaluate(r"""() => {
+              const style=s=>getComputedStyle(document.querySelector(s));
+              function luminance(css){
+                const [r,g,b]=css.match(/\d+/g).map(n=>+n/255)
+                  .map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+                return .2126*r+.7152*g+.0722*b+.05;
+              }
+              function readable(selector,background){
+                const fg=luminance(style(selector).color);
+                const bg=luminance(style(background).backgroundColor);
+                return Math.max(fg/bg,bg/fg)>=4.5;
+              }
+              return readable('h1','body') && readable('#hint','body') &&
+                     readable('#action','#action') && readable('#theme','#theme') &&
+                     readable('#badge','#device');
+            }"""),state
             assert page.evaluate("Math.abs(document.querySelector('#art').getBoundingClientRect().bottom-innerHeight)<2")
             assert page.evaluate("""() => {
               const rect=s=>document.querySelector(s).getBoundingClientRect();
@@ -100,21 +130,19 @@ def check(engine,folder,output):
               const center=(status.top+status.bottom)/2/innerHeight;
               const live=document.body.classList.contains('live');
               const haze=!document.querySelector('#haze').hidden;
-              const motion=matchMedia('(prefers-reduced-motion:no-preference)').matches;
-              const rings=Array.from(document.querySelectorAll('.ring'),e=>e.getBoundingClientRect())
-                               .filter(r=>r.width>0);
+              const devices=rect('#devices'),theme=rect('#theme');
               return center>.35 && center<.49 && status.top>rect('header').bottom &&
                      status.bottom<hint.top && Math.abs(status.left+status.right-innerWidth)<1 &&
                      (rect('#spotlight').width>0)===haze &&
-                     rings.length===(live && haze && motion?2:0) &&
-                     rings.every(r=>r.top>rect('header').bottom && r.bottom<hint.top) &&
+                     !document.querySelector('.ring') && theme.width>=44 && devices.width>=44 &&
+                     devices.right<theme.left && theme.right<=innerWidth && theme.top===devices.top &&
                      (!live || rect('#clock').bottom<=status.bottom) &&
                      (!action.width || (action.top>hint.bottom && action.top>.64*innerHeight &&
                                         action.bottom<rect('#art').top));
             }"""),state
             if output:
                 page.evaluate("Promise.all(document.getAnimations().map(a=>a.finished))")
-                page.screenshot(path=str(output/(engine.name+'-'+state+'.png')),full_page=True)
+                page.screenshot(path=str(output/(name+'-'+state+'.png')),full_page=True)
         screen('connect')
         page.locator('#action').click()
         if not page.evaluate('!!navigator.mediaDevices && !!window.AudioContext'):
@@ -122,7 +150,7 @@ def check(engine,folder,output):
             page.get_by_text('Disconnected',exact=True).wait_for()
             assert not phone.connected and not errors
             screen('unsupported')
-            print(json.dumps(dict(browser=engine.name,unsupported_audio=True,
+            print(json.dumps(dict(browser=name,unsupported_audio=True,
                                   verified='layout and unavailable microphone feedback only')),flush=True)
             return
         page.get_by_text('Ready to record',exact=True).wait_for()
@@ -155,10 +183,19 @@ def check(engine,folder,output):
         assert len(bars)>40 and all(y>=0 and abs(y+h-102)<.001 for y,h in bars)
         assert max(h for y,h in bars)-min(h for y,h in bars)>20
         screen('live')
-        ring_sizes="Array.from(document.querySelectorAll('.ring'),e=>e.getBoundingClientRect().width)"
-        voiced=page.evaluate(ring_sizes)
+        brightness="['spotlight','haze'].map(id=>+getComputedStyle(document.getElementById(id)).opacity)"
+        voiced=page.evaluate(brightness)
+        assert .70<voiced[0]<.87 and voiced[0]==voiced[1]
         page.set_viewport_size({'width':320,'height':568})
         screen('compact-live')
+        session,received=phone.session,len(pcm)
+        page.evaluate("window.originalTrack=lastTrack")
+        theme.tap()
+        screen('toggled-live',not light)
+        wait(lambda:len(pcm)>received+5000)
+        assert phone.session==session and page.evaluate("lastTrack===originalTrack && lastTrack.readyState==='live'")
+        theme.tap()
+        assert page.evaluate("lastTrack===originalTrack && lastTrack.readyState==='live'")
         page.set_viewport_size({'width':390,'height':844})
         # An isolated tone should move the peak without moving any bar horizontally.
         positions="Array.from(document.querySelectorAll('#bars rect'),b=>b.getAttribute('x'))"
@@ -175,7 +212,8 @@ def check(engine,folder,output):
         page.evaluate("testGain.gain.value=0")
         wait(lambda:page.evaluate(heights+".every(h=>h<6)"))
         screen('silence')
-        assert all(a>b+2 for a,b in zip(voiced,page.evaluate(ring_sizes)))
+        quiet=page.evaluate(brightness)
+        assert .669<quiet[0]<voiced[0]-.02 and quiet[0]==quiet[1]
         page.evaluate("testGain.gain.value=.42")
         peak_bar=high.index(max(high))
         wait(lambda:page.evaluate(heights+f"[{peak_bar}]>60"))
@@ -231,7 +269,7 @@ def check(engine,folder,output):
         assert frames[-1]['time']-frames[peak]['time']>=540
         screen('restored')
         if output:
-            (output/(engine.name+'-frames.json')).write_text(json.dumps(dict(stop=stop_samples,success=frames)))
+            (output/(name+'-frames.json')).write_text(json.dumps(dict(stop=stop_samples,success=frames)))
 
         # No success is inferred from an early idle. A later explicit completion
         # still counts, even with haze disabled. A restart cancels its fade.
@@ -263,6 +301,7 @@ def check(engine,folder,output):
         screen('dark')
         take()
         screen('reduced-live')
+        assert page.evaluate(brightness)==[.72,.72]
         phone.send('state',state='busy')
         phone.finish()
         page.locator('body.busy').wait_for()
@@ -276,6 +315,8 @@ def check(engine,folder,output):
         assert page.locator('#host').inner_text()=='127.0.0.1'
         assert page.locator('#warning').is_visible()
         screen('devices')
+        assert page.locator('#device').evaluate("d=>getComputedStyle(d).backgroundColor")==(
+            'rgb(255, 255, 255)' if light else 'rgb(21, 29, 33)')
         page.keyboard.press('Escape')
         assert page.locator('#device').is_hidden() and phone.connected
         assert page.evaluate("document.activeElement.id==='devices'")
@@ -284,7 +325,7 @@ def check(engine,folder,output):
         wait(lambda:not phone.connected)
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         assert not errors,errors
-        print(json.dumps(dict(browser=engine.name,pcm_bytes=len(pcm),negative_auth=True,
+        print(json.dumps(dict(browser=name,pcm_bytes=len(pcm),negative_auth=True,
                               microphone='synthetic',real_apple_device=False,palette=True,
                               peak_bars=[low.index(max(low)),high.index(max(high))],silence=True,
                               stop_frames=len(stop_samples),success_frames=len(frames))),flush=True)
@@ -296,4 +337,5 @@ if __name__=='__main__':
     output=Path(sys.argv[1]) if len(sys.argv)>1 else None
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         for engine in (p.chromium,p.webkit):
-            check(engine,folder,output)
+            for light in (False,True):
+                check(engine,folder,output,light)

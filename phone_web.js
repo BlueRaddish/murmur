@@ -25,6 +25,25 @@ const looks={
   success:{work:0,mint:1,opacity:1,haze:1}
 };
 let phase='idle',look={...looks.idle},fadeFrame,settleFrame;
+const theme=el('theme'),themeKey='murmur.mic.theme';
+let lightMode=false;
+function applyTheme(light){
+  lightMode=light;
+  const name=light?'light':'dark';
+  document.documentElement.dataset.theme=name;
+  document.querySelector('meta[name=color-scheme]').content=name;
+  document.querySelector('meta[name=theme-color]').content=light?'#f4f7f8':'#090d10';
+  theme.title=light?'Switch to dark mode':'Switch to light mode';
+  theme.setAttribute('aria-label',theme.title);
+  tint();
+}
+theme.onclick=()=>{
+  applyTheme(!lightMode);
+  try{localStorage.setItem(themeKey,document.documentElement.dataset.theme)}catch{}
+};
+try{lightMode=localStorage.getItem(themeKey)==='light'}catch{}
+applyTheme(lightMode);
+
 function smoothstep(start,duration){
   const t=reduceMotion.matches?1:Math.min(1,(performance.now()-start)/duration);
   return t*t*(3-2*t);
@@ -66,16 +85,24 @@ function tint(update){
   const a=mix(record,work,[142,226,185]);
   const b=mix(work,[255,255,255],[208,255,231]);
   const style=document.body.style;
-  style.setProperty('--accent','rgb('+a+')');
+  // A darker version of the same hue keeps white glyphs and light-mode
+  // text readable even when the desktop sends an almost white palette.
+  const ink=color=>color.map(c=>Math.round(c*.43));
+  style.setProperty('--accent','rgb('+(lightMode?ink(a):a)+')');
+  style.setProperty('--shadow-base','rgb('+ink(b)+')');
   style.setProperty('--crest','rgb('+a+')');
   style.setProperty('--base','rgb('+b+')');
   style.setProperty('--haze',a.join(','));
   style.setProperty('--bloom',b.join(','));
   document.body.classList.toggle('busy',phase==='busy');
   el('art').style.opacity=look.opacity;
-  el('haze').style.opacity=look.haze;
+  paintLight();
   el('haze').hidden=!palette.haze;
   el('spotlight').hidden=!palette.haze;
+}
+function paintLight(){
+  el('haze').style.opacity=look.haze;
+  el('spotlight').style.opacity=look.haze;
 }
 
 // Each bar keeps the same frequency band for the whole take. The idle
@@ -128,7 +155,7 @@ function meter(id){
     return [Math.max(1,Math.floor((center-width)/hz)),
             Math.min(spectrum.length-1,Math.ceil((center+width)/hz))];
   });
-  let last=0;
+  let last=performance.now();
   function draw(now){
     if(current!==id)return;
     animation=requestAnimationFrame(draw);
@@ -148,11 +175,11 @@ function meter(id){
       levels[i]+=(target-levels[i])*response;
       loudest=Math.max(loudest,levels[i]);
     }
-    look.haze=reduceMotion.matches ? .72 : .55+.45*loudest/95;
-    el('haze').style.opacity=look.haze;
-    if(palette.haze && !reduceMotion.matches){
-      el('spotlight').style.setProperty('--voice',((loudest-3)/92).toFixed(3));
-    }
+    // The lighting follows speech more gently than the individual bars.
+    const target=.67+.20*(loudest-3)/92;
+    const tau=target>look.haze?180:350;
+    look.haze=reduceMotion.matches ? .72 : look.haze+(target-look.haze)*(1-Math.exp(-delta/tau));
+    paintLight();
     plot(levels);
   }
   animation=requestAnimationFrame(draw);
@@ -170,7 +197,6 @@ function show(title,hint,text,live=false,success=false){
   leave.hidden=!linked;
   el('warning').hidden=!current;
   if(!live){
-    el('spotlight').style.removeProperty('--voice');
     el('clock').textContent='';
     if(!settleFrame)plot(idle);
   }else{

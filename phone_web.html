@@ -11,6 +11,10 @@
   color-scheme:dark; --bg:#090d10; --panel:#151d21; --ink:#f2f6f6; --muted:#a5b3b9;
   --mint:#8ee2b9; --warm:#ff958a; --solid:#0b211b;
 }
+:root[data-theme=light] {
+  color-scheme:light; --bg:#f4f7f8; --panel:#e2eaed; --ink:#112327; --muted:#41585f;
+  --mint:#17664f; --warm:#9d2c2c; --solid:#fff;
+}
 * { box-sizing:border-box }
 [hidden] { display:none!important }
 body {
@@ -41,6 +45,15 @@ button svg { flex-shrink:0 }
   position:relative; background:var(--panel); color:var(--ink); width:48px; height:48px;
   min-height:48px; margin-left:auto; padding:0; flex-shrink:0;
 }
+#theme { margin-left:0 }
+#moon,[data-theme=light] #sun { display:none }
+[data-theme=light] #moon { display:block }
+[data-theme=light] dialog { background:white; border-color:#14232c20 }
+[data-theme=light] #done { background:var(--panel) }
+[data-theme=light] #leave { background:#ff958a35 }
+@media(max-width:350px) {
+  header { font-size:1.05rem; gap:7px }
+}
 .linked #devices::after {
   content:""; position:absolute; width:9px; height:9px; right:1px; top:2px;
   border:2px solid var(--bg); background:var(--accent); border-radius:50%;
@@ -52,19 +65,6 @@ section { position:relative; margin-block:auto }
   width:min(98vw,49vh,440px); aspect-ratio:1; pointer-events:none;
   background:radial-gradient(circle,rgba(var(--haze),.18),rgba(var(--haze),.075) 38%,transparent 71%);
   opacity:.65;
-}
-.live #spotlight { opacity:1 }
-.ring { display:none }
-@media(prefers-reduced-motion:no-preference) and (min-height:481px) {
-  .live .ring {
-    display:block; position:absolute; inset:17%; border-radius:50%;
-    border:1px solid rgba(var(--haze),.105);
-    transform:scale(calc(1 + .045 * var(--voice,0)));
-  }
-  .live .ring + .ring {
-    inset:10%; border-color:rgba(var(--haze),.06);
-    transform:scale(calc(1 + .065 * var(--voice,0)));
-  }
 }
 #clock {
   font-size:clamp(3.5rem,16vw,4.5rem); font-weight:300; font-variant-numeric:tabular-nums;
@@ -87,6 +87,8 @@ body.live #action #stopIcon,body.ready #action #micIcon,body.invited #action #li
 #art { height:calc(clamp(68px,17vh,158px) + env(safe-area-inset-bottom)); opacity:.72 }
 #tip { stop-color:var(--crest) }
 #foot { stop-color:var(--base) }
+[data-theme=light] #tip { stop-color:var(--accent) }
+[data-theme=light] #foot { stop-color:var(--shadow-base) }
 dialog {
   background:var(--panel); color:var(--ink); border:1px solid #ffffff12; border-radius:28px;
   width:min(calc(100% - 24px),420px); padding:20px 22px 24px;
@@ -125,9 +127,17 @@ dialog p { margin:14px 0 0; font-size:.94rem }
         <rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-4 0h8"/>
       </svg>
     </button>
+    <button id="theme" class="round" aria-label="Switch to light mode">
+      <svg id="sun" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.2"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+      </svg>
+      <svg id="moon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20.8 14.1A9 9 0 0 1 9.9 3.2 9 9 0 1 0 20.8 14.1Z"/>
+      </svg>
+    </button>
   </header>
   <section>
-    <div id="spotlight" aria-hidden="true"><span class="ring"></span><span class="ring"></span></div>
+    <div id="spotlight" aria-hidden="true"></div>
     <div role="status"><h1>Connect to your PC</h1></div>
     <div id="clock"></div>
   </section>
