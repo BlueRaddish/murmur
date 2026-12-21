@@ -38,10 +38,11 @@ public final class HistoryActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if(!BuildConfig.LAB) { finish(); return; }
-        ink=getColor(R.color.ink); muted=getColor(R.color.muted); paper=getColor(R.color.paper);
-        accent=getColor(R.color.accent); soft=getColor(R.color.soft); onAccent=getColor(R.color.onAccent);
+        RecorderTheme theme=new RecorderTheme(this);
+        ink=theme.ink; muted=theme.muted; paper=theme.paper;
+        accent=theme.accent; soft=theme.soft; onAccent=theme.onAccent;
         root=column();
-        root.setBackgroundColor(getColor(R.color.canvas));
+        root.setBackgroundColor(theme.canvas);
         root.setSaveFromParentEnabled(false);
         root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         int side=Math.max(dp(20),(getResources().getDisplayMetrics().widthPixels-dp(560))/2);
@@ -72,6 +73,7 @@ public final class HistoryActivity extends Activity {
         body=column();
         root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
+        theme.systemBars(this);
         load();
     }
 
