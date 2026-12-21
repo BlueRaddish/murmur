@@ -9,19 +9,18 @@ final class Spotlight extends Drawable {
     private final float density;
     private Shader wash;
     private int color,alpha=255;
-    private float light,pulse;
+    private float light;
 
     Spotlight(float density) { this.density=density; }
 
-    void update(int tint,float intensity,float rings) {
-        if(color==tint && light==intensity && pulse==rings) return;
+    void update(int tint,float intensity) {
+        if(color==tint && light==intensity) return;
         if(color!=tint) {
             color=tint;
             wash=new RadialGradient(0,0,1,new int[]{color,(color&0xffffff)|0x84000000,color&0xffffff},
                     new float[]{0,.48f,1},Shader.TileMode.CLAMP);
         }
         light=intensity;
-        pulse=rings;
         invalidateSelf();
     }
 
@@ -37,16 +36,6 @@ final class Spotlight extends Drawable {
         paint.setShader(wash);
         paint.setAlpha(Math.round(alpha*light));
         canvas.drawCircle(0,0,1,paint);
-        if(pulse>0 && radius>=130*density) {
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(density*.8f/radius);
-            paint.setColor(color);
-            paint.setAlpha(Math.round(alpha*(.056f+.105f*pulse)));
-            canvas.drawCircle(0,0,.57f+.09f*pulse,paint);
-            paint.setAlpha(Math.round(alpha*(.032f+.065f*pulse)));
-            canvas.drawCircle(0,0,.72f+.115f*pulse,paint);
-        }
         canvas.restore();
     }
     @Override public void setAlpha(int value) { alpha=value; invalidateSelf(); }

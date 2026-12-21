@@ -19,7 +19,8 @@ final class SignalView extends View {
     private int leftColor,rightColor,buttonColor;
     private long lastCompletion;
     private boolean wasConnected;
-    private float lastGlow=65;
+    private final Glow envelope=new Glow();
+    private float lastGlow=65, lastLight=.09f;
     private android.graphics.drawable.GradientDrawable button;
     void setButton(android.graphics.drawable.GradientDrawable background) {
         button=background;
@@ -87,6 +88,7 @@ final class SignalView extends View {
             wasConnected=connected; lastCompletion=completed;
             busy=transcribing; colors=incoming;
             if(recording && !live) {
+                envelope.reset();
                 lastFrame=0;
                 Arrays.fill(heights,0); Arrays.fill(speeds,0);
             }
@@ -132,11 +134,15 @@ final class SignalView extends View {
                 button.getColor().getDefaultColor()!=buttonColor))
             button.setColor(buttonColor);
         float peak=live?advance(animate):0;
-        if(live) lastGlow=animate?52+78*peak:65;
-        float glow=65+40*finish.amber+66*finish.mint;
-        // Use the same smoothed voice energy and completion mix as the bottom bars.
-        float light=live?(animate?.105f+.10f*peak:.14f):.09f+.05f*finish.amber+.09f*finish.mint;
-        spotlight.update(buttonColor,colors.haze?light:0,colors.haze && live && animate?peak:0);
+        if(live) {
+            float energy=animate?envelope.follow(peak,lastFrame):0;
+            lastGlow=65+40*energy;
+            lastLight=.10f+.055f*energy;
+        }
+        float glow=65+26*finish.amber+38*finish.mint;
+        float restingLight=.09f+.025f*finish.amber+.045f*finish.mint;
+        float light=live?lastLight:lastLight+(restingLight-lastLight)*finish.settle;
+        spotlight.update(buttonColor,colors.haze?light:0);
         if(colors.haze) {
             paint.setAlpha(Math.round(live?lastGlow:lastGlow+(glow-lastGlow)*finish.settle));
             canvas.save();
