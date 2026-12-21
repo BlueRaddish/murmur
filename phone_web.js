@@ -75,6 +75,7 @@ function tint(update){
   el('art').style.opacity=look.opacity;
   el('haze').style.opacity=look.haze;
   el('haze').hidden=!palette.haze;
+  el('spotlight').hidden=!palette.haze;
 }
 
 // Each bar keeps the same frequency band for the whole take. The idle
@@ -149,6 +150,9 @@ function meter(id){
     }
     look.haze=reduceMotion.matches ? .72 : .55+.45*loudest/95;
     el('haze').style.opacity=look.haze;
+    if(palette.haze && !reduceMotion.matches){
+      el('spotlight').style.setProperty('--voice',((loudest-3)/92).toFixed(3));
+    }
     plot(levels);
   }
   animation=requestAnimationFrame(draw);
@@ -166,6 +170,7 @@ function show(title,hint,text,live=false,success=false){
   leave.hidden=!linked;
   el('warning').hidden=!current;
   if(!live){
+    el('spotlight').style.removeProperty('--voice');
     el('clock').textContent='';
     if(!settleFrame)plot(idle);
   }else{

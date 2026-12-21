@@ -94,6 +94,24 @@ def check(engine,folder,output):
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             assert page.evaluate("getComputedStyle(document.body).backgroundColor==='rgb(9, 13, 16)'")
             assert page.evaluate("Math.abs(document.querySelector('#art').getBoundingClientRect().bottom-innerHeight)<2")
+            assert page.evaluate("""() => {
+              const rect=s=>document.querySelector(s).getBoundingClientRect();
+              const status=rect('section'),action=rect('#action'),hint=rect('#hint');
+              const center=(status.top+status.bottom)/2/innerHeight;
+              const live=document.body.classList.contains('live');
+              const haze=!document.querySelector('#haze').hidden;
+              const motion=matchMedia('(prefers-reduced-motion:no-preference)').matches;
+              const rings=Array.from(document.querySelectorAll('.ring'),e=>e.getBoundingClientRect())
+                               .filter(r=>r.width>0);
+              return center>.35 && center<.49 && status.top>rect('header').bottom &&
+                     status.bottom<hint.top && Math.abs(status.left+status.right-innerWidth)<1 &&
+                     (rect('#spotlight').width>0)===haze &&
+                     rings.length===(live && haze && motion?2:0) &&
+                     rings.every(r=>r.top>rect('header').bottom && r.bottom<hint.top) &&
+                     (!live || rect('#clock').bottom<=status.bottom) &&
+                     (!action.width || (action.top>hint.bottom && action.top>.64*innerHeight &&
+                                        action.bottom<rect('#art').top));
+            }"""),state
             if output:
                 page.evaluate("Promise.all(document.getAnimations().map(a=>a.finished))")
                 page.screenshot(path=str(output/(engine.name+'-'+state+'.png')),full_page=True)
@@ -137,6 +155,11 @@ def check(engine,folder,output):
         assert len(bars)>40 and all(y>=0 and abs(y+h-102)<.001 for y,h in bars)
         assert max(h for y,h in bars)-min(h for y,h in bars)>20
         screen('live')
+        ring_sizes="Array.from(document.querySelectorAll('.ring'),e=>e.getBoundingClientRect().width)"
+        voiced=page.evaluate(ring_sizes)
+        page.set_viewport_size({'width':320,'height':568})
+        screen('compact-live')
+        page.set_viewport_size({'width':390,'height':844})
         # An isolated tone should move the peak without moving any bar horizontally.
         positions="Array.from(document.querySelectorAll('#bars rect'),b=>b.getAttribute('x'))"
         xs=page.evaluate(positions)
@@ -152,6 +175,7 @@ def check(engine,folder,output):
         page.evaluate("testGain.gain.value=0")
         wait(lambda:page.evaluate(heights+".every(h=>h<6)"))
         screen('silence')
+        assert all(a>b+2 for a,b in zip(voiced,page.evaluate(ring_sizes)))
         page.evaluate("testGain.gain.value=.42")
         peak_bar=high.index(max(high))
         wait(lambda:page.evaluate(heights+f"[{peak_bar}]>60"))
@@ -238,6 +262,7 @@ def check(engine,folder,output):
         page.set_viewport_size({'width':320,'height':568})
         screen('dark')
         take()
+        screen('reduced-live')
         phone.send('state',state='busy')
         phone.finish()
         page.locator('body.busy').wait_for()

@@ -21,12 +21,12 @@ body {
 }
 main {
   position:relative; isolation:isolate; min-height:100vh; min-height:100dvh;
-  display:flex; flex-direction:column; align-items:center; gap:32px;
+  display:flex; flex-direction:column; align-items:center; gap:18px;
   padding:calc(16px + env(safe-area-inset-top)) max(20px,env(safe-area-inset-right))
       calc(clamp(86px,20vh,184px) + env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
 }
 header,.sheetHead { display:flex; align-items:center; gap:10px; width:100%; max-width:530px }
-header { font-size:1.18rem; font-weight:640; letter-spacing:-.035em }
+header { font-size:1.18rem; font-weight:640; letter-spacing:-.035em; margin-bottom:min(10vh,90px) }
 button {
   display:flex; align-items:center; justify-content:center; gap:10px;
   font:inherit; font-size:1.08rem; font-weight:620; cursor:pointer; touch-action:manipulation;
@@ -45,15 +45,36 @@ button svg { flex-shrink:0 }
   content:""; position:absolute; width:9px; height:9px; right:1px; top:2px;
   border:2px solid var(--bg); background:var(--accent); border-radius:50%;
 }
-section { margin-top:auto; width:100%; text-align:center; max-width:390px; overflow-wrap:anywhere }
+section,footer { width:100%; text-align:center; max-width:390px; overflow-wrap:anywhere }
+section { position:relative; margin-block:auto }
+#spotlight {
+  position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:-1;
+  width:min(98vw,49vh,440px); aspect-ratio:1; pointer-events:none;
+  background:radial-gradient(circle,rgba(var(--haze),.18),rgba(var(--haze),.075) 38%,transparent 71%);
+  opacity:.65;
+}
+.live #spotlight { opacity:1 }
+.ring { display:none }
+@media(prefers-reduced-motion:no-preference) and (min-height:481px) {
+  .live .ring {
+    display:block; position:absolute; inset:17%; border-radius:50%;
+    border:1px solid rgba(var(--haze),.105);
+    transform:scale(calc(1 + .045 * var(--voice,0)));
+  }
+  .live .ring + .ring {
+    inset:10%; border-color:rgba(var(--haze),.06);
+    transform:scale(calc(1 + .065 * var(--voice,0)));
+  }
+}
 #clock {
-  font-size:clamp(3.5rem,15vw,4.25rem); font-weight:540; font-variant-numeric:tabular-nums;
-  letter-spacing:-.05em; line-height:1.1;
+  font-size:clamp(3.5rem,16vw,4.5rem); font-weight:300; font-variant-numeric:tabular-nums;
+  letter-spacing:-.03em; line-height:1.1;
 }
 h1 { font-size:clamp(1.6rem,7.6vw,2rem); font-weight:630; line-height:1.2; letter-spacing:-.04em; margin:0 }
-.live h1 { color:var(--accent); font-size:1rem; letter-spacing:0; margin-top:10px }
+.live h1 { color:var(--accent); font-size:1rem; letter-spacing:0; margin-bottom:8px }
 .live h1::before { content:""; display:inline-block; width:.5em; height:.5em; margin:0 .46em .09em 0; background:currentColor; border-radius:50% }
 p { color:var(--muted); margin:10px auto 0; max-width:330px; line-height:1.45; text-wrap:pretty }
+#hint { margin-top:0 }
 #action { margin:26px auto 0; width:min(100%,310px) }
 #action svg { display:none }
 body.live #action #stopIcon,body.ready #action #micIcon,body.invited #action #linkIcon { display:block }
@@ -78,7 +99,14 @@ dialog p { margin:14px 0 0; font-size:.94rem }
 #host { overflow-wrap:anywhere; display:block; margin-top:16px }
 #badge { color:var(--accent); font-size:.94rem }
 #leave { width:100%; margin:24px auto 0; background:#ff958a19; color:var(--warm); min-height:52px }
+@media(max-height:650px) {
+  header { margin-bottom:8vh }
+  #spotlight { width:min(98vw,43vh) }
+  #hint { font-size:.9rem }
+  #action { margin-top:18px }
+}
 @media(max-height:480px) {
+  header { margin-bottom:0 }
   main { gap:14px; padding-top:calc(6px + env(safe-area-inset-top)); padding-bottom:calc(54px + env(safe-area-inset-bottom)) }
   #art { height:calc(42px + env(safe-area-inset-bottom)) }
   #clock { font-size:2.25rem }
@@ -99,18 +127,19 @@ dialog p { margin:14px 0 0; font-size:.94rem }
     </button>
   </header>
   <section>
+    <div id="spotlight" aria-hidden="true"><span class="ring"></span><span class="ring"></span></div>
+    <div role="status"><h1>Connect to your PC</h1></div>
     <div id="clock"></div>
-    <div role="status">
-      <h1>Connect to your PC</h1>
-      <p id="hint">Your PC can start and stop recording while this page is open.</p>
-    </div>
+  </section>
+  <footer>
+    <p id="hint" role="status">Your PC can start and stop recording while this page is open.</p>
     <button id="action">
       <svg id="linkIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3M8.5 15.5l7-7"/></svg>
       <svg id="micIcon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="8.5" y="2" width="7" height="13" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 19v3"/></svg>
       <svg id="stopIcon" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="16" height="16" rx="4"/></svg>
       <span id="label">Connect</span>
     </button>
-  </section>
+  </footer>
   <div id="haze" aria-hidden="true"></div>
   <svg id="art" viewBox="0 0 390 100" preserveAspectRatio="none" aria-hidden="true">
     <defs><linearGradient id="ramp" x1="0" y1="0" x2="0" y2="1">
