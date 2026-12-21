@@ -108,20 +108,32 @@ public class MainActivity extends Activity {
         devices=icon("Devices",R.drawable.ic_devices);
         devices.setOnClickListener(v->selectComputer());
         header.addView(devices,dp(48),dp(48)); page.addView(header,row(0));
-        page.addView(new Space(this),new LinearLayout.LayoutParams(-1,dp(12),1));
 
         FrameLayout scene=new FrameLayout(this);
         signal=new SignalView(this);
         scene.addView(signal,new FrameLayout.LayoutParams(-1,base*2,Gravity.BOTTOM));
+        page.addView(scene,new LinearLayout.LayoutParams(-1,-2,1));
+
+        // The status owns the flexible space, leaving the thumb controls anchored.
+        LinearLayout column=new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        scene.addView(column,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout center=new FrameLayout(this);
+        column.addView(center,new LinearLayout.LayoutParams(-1,-2,1));
+        LinearLayout readout=new LinearLayout(this);
+        readout.setOrientation(LinearLayout.VERTICAL);
+        readout.setGravity(Gravity.CENTER);
+        readout.setPadding(margin,dp(22),margin,dp(22));
+        center.addView(readout,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
         LinearLayout controls=new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL); controls.setGravity(Gravity.CENTER_HORIZONTAL);
         controls.setPadding(margin,0,margin,base+dp(12));
-        scene.addView(controls,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
-        page.addView(scene,row(0));
+        column.addView(controls,row(0));
         state=label("",compact?25:31,ink,true); state.setLetterSpacing(-.035f);
-        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); controls.addView(state,row(0));
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); readout.addView(state,row(0));
         clock=label("",compact?42:58,ink,false); clock.setFontFeatureSettings("tnum");
-        clock.setLetterSpacing(-.04f); controls.addView(clock,row(0));
+        clock.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
+        clock.setLetterSpacing(-.04f); readout.addView(clock,row(0));
         detail=label("",compact?14:16,muted,false); detail.setMaxWidth(dp(360));
         detail.setPadding(dp(2),dp(8),dp(2),0); controls.addView(detail,new LinearLayout.LayoutParams(-2,-2));
         error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -331,8 +343,8 @@ public class MainActivity extends Activity {
         devices.setColorFilter(live?muted:linked?tint:ink);
         devices.setBackground(ripple(linked&&!live?getColor(R.color.soft):paper,ink,48));
         if(history!=null) { history.setEnabled(!locked); history.setAlpha(locked?.5f:1f); }
-        clock.setVisibility(live?View.VISIBLE:View.GONE);
-        state.setTextSize(live?18:getResources().getConfiguration().screenWidthDp<340?25:31);
+        clock.setVisibility(live || (busy && clock.length()>0)?View.VISIBLE:View.GONE);
+        state.setTextSize(live || busy?18:getResources().getConfiguration().screenWidthDp<340?23:27);
         state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
         detail.setText(hint);
