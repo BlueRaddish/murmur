@@ -31,7 +31,7 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.3.1 keeps a dark background in both system themes. Tap the computer
+Murmur Mic 0.3.2 keeps a dark background in both system themes. Tap the computer
 icon at the top right to scroll through paired devices, check the selection or
 disconnect. The lower button changes from **Connect** to **Record** when the PC
 accepts the link. A timer and **Stop & transcribe** appear during recording.
@@ -47,6 +47,13 @@ colors are lightened for contrast. The optional `palette` field in the
 handshake, heartbeat, state and start messages carries only those two RGB
 colors and a haze flag. Changing the palette also triggers a heartbeat so
 devices can update without reconnecting. Older clients ignore the extra field.
+
+On Stop, the last measured bar heights ease back to the resting pattern over
+650 ms, independently of microphone release. The PC's processing color blends
+in over 240 ms. A `complete` message confirms that Murmur produced a transcript.
+It triggers a short mint highlight and a 650 ms return to the saved palette.
+Idle on its own never confirms success. Starting again cancels the fade. With
+reduced motion enabled, the meter switches directly to the current state.
 
 ## Trying Murmur Lab
 
@@ -147,12 +154,15 @@ attack, a stationary tone, a pitch change, silence and unchanged PCM.
 ```powershell
 javac -d build/checks app/src/main/java/io/github/blueraddish/murmurmic/VoiceBands.java checks/VoiceBandsCheck.java
 java -cp build/checks io.github.blueraddish.murmurmic.VoiceBandsCheck
+javac -d build/checks app/src/main/java/io/github/blueraddish/murmurmic/FinishMotion.java checks/FinishMotionCheck.java
+java -cp build/checks io.github.blueraddish.murmurmic.FinishMotionCheck
 ```
 
 For visual acceptance, change both colors and toggle haze on a connected PC.
 Check the idle, recording and transcribing states. Speak in short bursts and
 pause. Look for distinct peaks rising and falling at fixed positions, then a
-quiet baseline. Test the browser with reduced motion too.
+quiet baseline. Stop a take, check that processing and completion are distinct,
+then start a fresh take during the fade. Test the browser with reduced motion too.
 
 Run `python tests/test_phone_library.py` for Lab access and retention checks.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
