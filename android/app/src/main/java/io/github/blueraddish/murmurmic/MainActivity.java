@@ -20,7 +20,7 @@ public class MainActivity extends Activity {
     final ArrayList<BluetoothDevice> computers = new ArrayList<>();
     TextView state, detail, error, clock;
     Button primary;
-    ImageButton devices;
+    ImageButton devices, history;
     Dialog picker;
     SignalView signal;
     BluetoothAdapter bluetooth;
@@ -95,10 +95,16 @@ public class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(margin,dp(10),margin,0);
         ImageView mark=new ImageView(this); mark.setImageResource(R.drawable.murmur_mark);
         mark.setColorFilter(accent); header.addView(mark,dp(32),dp(32));
-        TextView name=label("Murmur Mic",compact?16:19,ink,true);
+        TextView name=label(BuildConfig.LAB?"Murmur Lab":"Murmur Mic",compact?16:19,ink,true);
         name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); name.setPadding(dp(6),0,dp(6),0);
         name.setLetterSpacing(-.025f);
         header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        if(BuildConfig.LAB) {
+            history=icon("History",R.drawable.ic_history);
+            history.setOnClickListener(v->startActivity(new Intent(this,HistoryActivity.class)));
+            header.addView(history,dp(48),dp(48));
+            header.addView(new Space(this),dp(8),1);
+        }
         devices=icon("Devices",R.drawable.ic_devices);
         devices.setOnClickListener(v->selectComputer());
         header.addView(devices,dp(48),dp(48)); page.addView(header,row(0));
@@ -299,7 +305,7 @@ public class MainActivity extends Activity {
         } else if(active) {
             title="Waiting for your PC";
             hint="In Murmur on "+computer()+", open Phone microphone and choose "+
-                "Connect & use phone.";
+                (BuildConfig.LAB?"Connect Lab + share history.":"Connect & use phone.");
             action="Cancel connection";
         } else if(!permitted()) {
             title=denied?"Allow access":"Phone microphone";
@@ -321,6 +327,7 @@ public class MainActivity extends Activity {
         devices.setEnabled(!locked);
         devices.setColorFilter(live?muted:linked?accent:ink);
         devices.setBackground(ripple(linked&&!live?getColor(R.color.soft):paper,ink,48));
+        if(history!=null) { history.setEnabled(!locked); history.setAlpha(locked?.5f:1f); }
         clock.setVisibility(live?View.VISIBLE:View.GONE);
         state.setTextSize(live?18:getResources().getConfiguration().screenWidthDp<340?25:31);
         state.setTextColor(live?stop:ink);
