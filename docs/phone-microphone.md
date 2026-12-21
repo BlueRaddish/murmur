@@ -31,12 +31,22 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.3 keeps a dark background in both system themes. Tap the computer
+Murmur Mic 0.3.1 keeps a dark background in both system themes. Tap the computer
 icon at the top right to scroll through paired devices, check the selection or
 disconnect. The lower button changes from **Connect** to **Record** when the PC
 accepts the link. A timer and **Stop & transcribe** appear during recording.
-The gradient bars grow upward from the bottom and reflect the mic level.
-The resting pattern stays still. The PC continues to control recording state.
+The bars stay in place. Each responds to a range of frequencies, with a
+quick rise and a slower return to the bottom as speech fades. The haze
+responds to loudness. When the mic is off the resting pattern stays still.
+The PC continues to control recording state.
+
+Change the recording and transcribing colors or haze in desktop Settings.
+Android, Lab and the browser use those two colors as gradient stops while
+linked. During transcription the second color blends toward white. Very dark
+colors are lightened for contrast. The optional `palette` field in the
+handshake, heartbeat, state and start messages carries only those two RGB
+colors and a haze flag. Changing the palette also triggers a heartbeat so
+devices can update without reconnecting. Older clients ignore the extra field.
 
 ## Trying Murmur Lab
 
@@ -130,6 +140,19 @@ Device enumeration uses BluetoothApis without active discovery or automatic
 pairing. Empty lists instruct the user to pair in settings.
 
 ## Build and verification
+
+Check the Android meter with JDK 17 from the `android` folder. This exercises
+attack, a stationary tone, a pitch change, silence and unchanged PCM.
+
+```powershell
+javac -d build/checks app/src/main/java/io/github/blueraddish/murmurmic/VoiceBands.java checks/VoiceBandsCheck.java
+java -cp build/checks io.github.blueraddish.murmurmic.VoiceBandsCheck
+```
+
+For visual acceptance, change both colors and toggle haze on a connected PC.
+Check the idle, recording and transcribing states. Speak in short bursts and
+pause. Look for distinct peaks rising and falling at fixed positions, then a
+quiet baseline. Test the browser with reduced motion too.
 
 Run `python tests/test_phone_library.py` for Lab access and retention checks.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
