@@ -29,7 +29,11 @@ Pair the devices, choose the PC in the phone app and enable its link, then open
 Record from the phone or use the existing Ctrl+Win gestures. **Use PC microphone**
 in the setup panel restores local capture.
 
-Build, protocol and verification details: [Phone microphone](docs/phone-microphone.md).
+The optional [Murmur Lab](docs/phone-microphone.md#trying-murmur-lab) APK
+adds a history browser and a shortcut to Promptify. Try the offline sample
+before choosing whether to share history over Bluetooth.
+
+See [Phone microphone](docs/phone-microphone.md) for builds and verification.
 For iPhone, iPad and other browsers, choose **iPhone, iPad or other browser
 over Wi-Fi** in the same panel. Follow the [HTTPS setup](docs/phone-microphone.md#browser-setup)
 before scanning a one-time QR code. Keep the page open while recording.

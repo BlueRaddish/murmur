@@ -31,16 +31,34 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.2 keeps the rising m and uses the phone recorder convention of a
-large central mic, an elapsed clock and a square Stop symbol. The top badge
-distinguishes Mic off, Linked and Live. Initial setup walks through access,
-pairing and PC selection. The old all-in-one form made Record prominent before
-it was usable. The new screen gives one next action, with computer selection
-and recovery beside it. A connected user can tap the illustration or the large
-button. Idle bars are a static illustration. Recording bars show measured RMS
-history. Text and a timer still identify recording without color or motion.
-Notification controls and the PC hotkey remain available. A narrow handset
-uses smaller art and retains scrolling for larger system fonts.
+Murmur Mic 0.3 keeps a dark background in both system themes. Tap the computer
+icon at the top right to scroll through paired devices, check the selection or
+disconnect. The lower button changes from **Connect** to **Record** when the PC
+accepts the link. A timer and **Stop & transcribe** appear during recording.
+The gradient bars grow upward from the bottom and reflect the mic level.
+The resting pattern stays still. The PC continues to control recording state.
+
+## Trying Murmur Lab
+
+Install the Lab APK alongside Murmur Mic. Its history icon opens a separate
+view. Choose **Preview sample history** while disconnected for an offline tour.
+The preview uses examples built into the app.
+
+1. To use actual PC history, choose **Use PC microphone** in the PC setup
+   panel to end the regular link. Select your PC in Lab and tap **Connect**.
+2. On the PC select your paired phone and choose **Connect Lab + share history**.
+3. Open History on the phone. Select an entry to read it and any saved
+   Promptify drafts. **Load earlier** fetches the next page. Long entries may
+   be shortened and are marked when truncated.
+4. **Open Promptify on PC** selects the entry on the desktop. Starting a new
+   draft still takes a separate action on the PC.
+5. To return, choose **Use PC microphone**, connect in Murmur Mic, then
+   choose **Connect & use phone** on the PC.
+
+Lab uses a separate Bluetooth service ending in `45f2` and an explicit Lab
+handshake. Only that session can request history. The PC applies retention
+before responding. The phone keeps the list in memory and hides real entries
+when leaving History. The regular app and browser have no history access.
 
 ## Browser setup
 
@@ -65,7 +83,7 @@ Select the PC address reachable from the phone. Avoid virtual adapter addresses.
    No firewall or trust settings are changed by Murmur. If the page cannot load,
    check the address, firewall and Wi-Fi client isolation. Never ignore a
    certificate warning.
-4. Tap **Connect microphone**. Recording can now be requested from either
+4. Tap **Connect**. Recording can now be requested from either
    device. Allow mic access when prompted. Keep this tab visible and the device
    awake. The browser chooses its input, so disconnect headsets to prefer the
    integrated mic. Hiding the page during recording cancels that take. Reopen
@@ -81,7 +99,7 @@ foreground. Browser audio is a preview, with no native iOS Bluetooth app.
 
 ## Bluetooth transport
 
-The phone advertises one secure RFCOMM service UUID
+The regular app advertises one secure RFCOMM service UUID
 `c8a8b041-48ae-45bf-bd8b-7fd5e0e045f1`. The PC connects by service UUID and a
 selected paired address. Both sides require OS pairing; the PC additionally
 requires authenticated, encrypted RFCOMM and the phone rejects other peers.
@@ -113,7 +131,8 @@ pairing. Empty lists instruct the user to pair in settings.
 
 ## Build and verification
 
-Desktop: `python tests/test_phone_input.py`; existing
+Run `python tests/test_phone_library.py` for Lab access and retention checks.
+Run `python tests/test_phone_input.py` for the audio path. Existing checks in
 `python tests/test_murmur.py`, `tests/test_chord_delay.py`,
 `tests/test_plugins.py`, `tests/test_hub_integration.py`, `tests/test_window.py`
 and `tests/test_ui_rules.py` preserve the consuming behavior. `build.ps1`
@@ -131,7 +150,7 @@ WebKit lacks Web Audio and mediaDevices, so its check covers layout and explicit
 unsupported feedback only. A physical iPhone test must verify profile trust,
 pairing, permission, audio, Stop, disconnect and microphone release.
 
-Android: `android/gradlew.bat --no-daemon --offline assembleDebug` with the
+Android: `android/gradlew.bat --no-daemon --offline assembleDebug assembleLab` with the
 existing Android SDK36, Java17 and Gradle8.14.3 / Android Gradle Plugin8.13.0.
 The app has no downloaded runtime dependencies. Minimum API29, target35.
 APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
