@@ -31,10 +31,13 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.3.2 keeps a dark background in both system themes. Tap the computer
+Murmur Mic 0.3.3 keeps a dark background in both system themes. Tap the computer
 icon at the top right to scroll through paired devices, check the selection or
 disconnect. The lower button changes from **Connect** to **Record** when the PC
-accepts the link. A timer and **Stop & transcribe** appear during recording.
+accepts the link. During recording, the timer sits in a soft spotlight
+with two faint rings that follow your voice. The status stays centered
+while **Stop & transcribe** remains near your thumb. Turn off haze on the
+PC to hide the spotlight. Reduced motion disables the rings.
 The bars stay in place. Each responds to a range of frequencies, with a
 quick rise and a slower return to the bottom as speech fades. The haze
 responds to loudness. When the mic is off the resting pattern stays still.
@@ -162,7 +165,10 @@ For visual acceptance, change both colors and toggle haze on a connected PC.
 Check the idle, recording and transcribing states. Speak in short bursts and
 pause. Look for distinct peaks rising and falling at fixed positions, then a
 quiet baseline. Stop a take, check that processing and completion are distinct,
-then start a fresh take during the fade. Test the browser with reduced motion too.
+then start a fresh take during the fade. Verify that the timer is centered
+between the header and controls and that the button stays in reach. Check
+that disabling haze clears the center glow and that reduced motion hides
+both rings. Repeat on a narrow browser viewport.
 
 Run `python tests/test_phone_library.py` for Lab access and retention checks.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
