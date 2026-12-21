@@ -85,7 +85,8 @@ def paired_devices():
 
 class BluetoothStream:
     """Socket-shaped owner; close also cancels a blocked connect/recv/send."""
-    def __init__(self):
+    def __init__(self,lab=False):
+        self.service = "c8a8b041-48ae-45bf-bd8b-7fd5e0e045f2" if lab else SERVICE_UUID
         if os.name != 'nt':
             raise OSError('Bluetooth microphone requires Windows')
         self.api = a = C.WinDLL('Ws2_32',use_last_error=True)
@@ -120,9 +121,9 @@ class BluetoothStream:
         for option in (0x1005,0x1006):
             if self.api.setsockopt(self.handle,0xffff,option,C.byref(timeout),C.sizeof(timeout)):
                 raise OSError(self.api.WSAGetLastError(),'Cannot set Bluetooth I/O timeout')
-        target = Address(32,int(address.replace(':',''),16),GUID((C.c_ubyte*16).from_buffer_copy(uuid.UUID(SERVICE_UUID).bytes_le)),0)
+        target = Address(32,int(address.replace(':',''),16),GUID((C.c_ubyte*16).from_buffer_copy(uuid.UUID(self.service).bytes_le)),0)
         if self.api.connect(self.handle,C.byref(target),C.sizeof(target)):
-            raise OSError(self.api.WSAGetLastError(),'Cannot connect. Open Murmur Mic on the paired phone and tap Enable Bluetooth link.')
+            raise OSError(self.api.WSAGetLastError(),'Cannot connect. Open the matching app on the paired phone, tap Connect, then retry here.')
 
     def recv(self,size):
         if self.handle is None:

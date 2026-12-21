@@ -1,4 +1,5 @@
 """Phone session state and recorder, independent of the Bluetooth implementation."""
+import queue
 import threading
 import time
 import uuid
@@ -20,19 +21,21 @@ class Companion:
         self.on_lost = lambda: None
         self.on_ready = lambda token: None
         self.on_status = lambda: None
+        self.lab = False
+        self.library = queue.Queue(maxsize=3)
 
     def _status(self,text):
         self.status = text
         self.on_status()
 
-    def connect(self,address,stream_factory=None,cancelled=None):
+    def connect(self,address,stream_factory=None,cancelled=None,lab=False):
         from phone_bluetooth import BluetoothStream
         with self.lock:
             if cancelled and cancelled():
                 raise EOFError('Connection cancelled')
             self.close()
             generation = self.generation
-            stream = self.stream = (stream_factory or BluetoothStream)()
+            stream = self.stream = stream_factory() if stream_factory else BluetoothStream(lab=lab)
         self._status('Connecting to phone…')
         try:
             try:
@@ -45,11 +48,13 @@ class Companion:
                     if generation != self.generation:
                         raise EOFError('Connection cancelled')
                     stream.close()
-                    stream = self.stream = BluetoothStream()
+                    stream = self.stream = BluetoothStream(lab=lab)
                     self._status('Bluetooth timed out. Retrying once…')
                 stream.connect(address)
             kind,payload = read_frame(stream)
             hello = control(payload) if kind == CONTROL else {}
+            if hello.get('lab',False) is not lab:
+                raise ValueError('Use Connect Lab only with Murmur Lab.')
             if hello.get('op') != 'hello' or hello.get('version') != VERSION or hello.get('rate') != RATE or hello.get('format') != 's16le-mono':
                 raise ValueError('Incompatible Murmur Mic version or audio format')
             with self.lock:
@@ -57,6 +62,7 @@ class Companion:
                     raise EOFError('Connection cancelled')
                 self.writer = Writer(stream)
                 self.writer.command('hello_ack',version=VERSION)
+                self.lab = lab
                 self.connected = True
             self._status('Phone connected · microphone off')
             threading.Thread(target=self._read,args=(stream,generation),daemon=True).start()
@@ -116,12 +122,34 @@ class Companion:
                             self.started.set()
                             self.ended.set()
                             threading.Thread(target=self.on_lost,daemon=True).start()
+                elif op == 'library' and self.lab:
+                    self.library.put_nowait((generation,msg))
                 elif op in ('request_start','request_stop'):
                     threading.Thread(target=self.on_action,args=(op,),daemon=True).start()
                 elif op != 'pong':
                     raise ValueError('Unknown phone command')
         except Exception as exc:
             self._lost(generation,str(exc))
+
+    def serve_library(self,handler):
+        # The UI owns History. Only the wire write is dispatched to a worker.
+        try:
+            generation,request = self.library.get_nowait()
+        except queue.Empty:
+            return
+        with self.lock:
+            if not self.lab or not self.connected or generation != self.generation:
+                return
+            writer = self.writer
+        response = handler(request)
+        def deliver():
+            try:
+                # Never send a delayed reply on a replacement connection.
+                if self.generation == generation:
+                    writer.command('library',**response)
+            except Exception as exc:
+                self._lost(generation,str(exc))
+        threading.Thread(target=deliver,daemon=True).start()
 
     def _heartbeat(self,generation):
         while generation == self.generation:
@@ -204,7 +232,8 @@ class Companion:
     def close(self):
         with self.lock:
             self.generation += 1
-            self.connected = False
+            self.connected = self.lab = False
+            self.library = queue.Queue(maxsize=3)
             stream,self.stream = self.stream,None
             self.writer = None
             if self.session is not None:
