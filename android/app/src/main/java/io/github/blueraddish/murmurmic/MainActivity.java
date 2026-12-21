@@ -285,7 +285,7 @@ public class MainActivity extends Activity {
         if(!linked || live==pendingStart || !MicService.problem.isEmpty()) pendingUntil=0;
         if(pendingUntil>0 && now>=pendingUntil) { pendingUntil=0; localError="No response from Murmur. Check your PC and try again."; }
         String status=MicService.status, problem=MicService.problem.isEmpty()?localError:MicService.problem;
-        boolean busy=linked && !live && status.startsWith("Transcribing");
+        boolean busy=linked && !live && problem.isEmpty() && MicService.transcribing;
         PhonePalette colors=linked?MicService.palette:PhonePalette.DEFAULT;
         signal.sample(live,busy,colors);
         if(live) {
@@ -293,14 +293,14 @@ public class MainActivity extends Activity {
             String elapsed=String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);
             if(!elapsed.contentEquals(clock.getText())) clock.setText(elapsed);
         }
-        String key=Arrays.asList(active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,problem,pendingUntil).toString();
+        String key=Arrays.asList(active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
         int tint=PhonePalette.readable(busy?colors.busy:colors.record);
         String title,hint,action;
         int glyph=0;
         if(linked) {
-            title=live?"Recording":status.startsWith("Transcribing")?"Transcribing…":"Ready to record";
+            title=live?"Recording":busy?"Transcribing…":"Ready to record";
             hint=status.startsWith("Select")?status:computer();
             if(!live && status.startsWith("Transcribed")) hint="Transcribed on "+computer();
             action=live?"Stop & transcribe":"Record";

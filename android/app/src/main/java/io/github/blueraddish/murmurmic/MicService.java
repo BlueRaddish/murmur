@@ -17,7 +17,8 @@ public class MicService extends Service {
     private static final String APP_NAME=BuildConfig.LAB?"Murmur Lab":"Murmur Mic";
     static volatile MicService instance;
     static volatile String status="Bluetooth link is off";
-    static volatile boolean linked=false,recording=false;
+    static volatile boolean linked=false,recording=false,transcribing=false;
+    static volatile long completedAt;
     static volatile PhonePalette palette=PhonePalette.DEFAULT;
     static volatile float[] spectrum;
     static volatile long startedAt;
@@ -95,7 +96,7 @@ public class MicService extends Service {
                     JSONObject response=new JSONObject(new String(hello.data,StandardCharsets.UTF_8));
                     if(!"hello_ack".equals(response.optString("op")) || response.optInt("version")!=1) throw new Exception("Update the Murmur desktop companion");
                     palette=PhonePalette.read(response,PhonePalette.DEFAULT);
-                    linked=true; problem=""; update("Connected — phone microphone is off");
+                    transcribing=false; completedAt=0; linked=true; problem=""; update("Connected — phone microphone is off");
                     while(running && peer==socket) {
                         Wire.Frame frame=channel.read();
                         if(frame.kind!=Wire.CONTROL) throw new Exception("Unexpected PC audio packet");
@@ -110,9 +111,18 @@ public class MicService extends Service {
                             if(message.optString("id").equals(takeId)) stopCapture();
                         } else if("state".equals(op)) {
                             String state=message.optString("state");
+                            // Desktop can signal busy before stop, and idle immediately after complete.
+                            transcribing="busy".equals(state);
+                            if("error".equals(state)) completedAt=0;
                             if("error".equals(state)) { problem=message.optString("message","PC could not start recording"); update(problem); }
                             else if(!recording) update("select_phone".equals(state)?"Select the phone microphone in Murmur on your PC":"busy".equals(state)?"Transcribing on PC…":"Connected — phone microphone is off");
-                        } else if("complete".equals(op)) { if(!recording) update("Transcribed on PC — ready for another take"); }
+                        } else if("complete".equals(op)) {
+                            if(!recording && problem.isEmpty()) {
+                                transcribing=false;
+                                completedAt=SystemClock.elapsedRealtime();
+                                update("Transcribed on PC — ready for another take");
+                            }
+                        }
                         else throw new Exception("Unknown PC command");
                     }
                 } catch(Exception error) {
@@ -185,7 +195,7 @@ public class MicService extends Service {
         UUID.fromString(id);
         synchronized(gate) {
             if(captureThread!=null && captureThread.isAlive()) { channel.command("error","id",id,"message","Previous recording is still stopping"); return; }
-            takeId=id; problem=""; startedAt=SystemClock.elapsedRealtime(); recording=true;
+            transcribing=false; completedAt=0; takeId=id; problem=""; startedAt=SystemClock.elapsedRealtime(); recording=true;
             captureThread=new Thread(()->capture(channel,id),"murmur-microphone"); captureThread.start();
         }
     }
@@ -234,8 +244,8 @@ public class MicService extends Service {
                 recording=false; spectrum=null;
             }
             if(wake.isHeld()) wake.release();
+            if(linked) update(transcribing?"Transcribing on PC…":"Connected — phone microphone is off");
             try { channel.command("ended","id",id); } catch(Exception ignored) {}
-            if(linked) update("Connected — phone microphone is off");
         }
     }
     void stopCapture() {
