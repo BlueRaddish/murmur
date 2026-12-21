@@ -73,6 +73,7 @@ def check(engine,folder,output):
         Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
           window.requestCount++;
           if(window.deny) throw new Error('denied');
+          if(window.testContext) await window.testContext.close();
           const ctx=window.testContext=new AudioContext();
           const dest=ctx.createMediaStreamDestination();
           const gain=window.testGain=ctx.createGain();
@@ -109,6 +110,8 @@ def check(engine,folder,output):
         page.get_by_text('Ready to record',exact=True).wait_for()
         assert phone.connected and page.evaluate('window.requestCount')==0
         colors="['--crest','--base'].map(k=>document.body.style.getPropertyValue(k))"
+        heights="Array.from(document.querySelectorAll('#bars rect'),b=>+b.getAttribute('height'))"
+        rest=page.evaluate(heights)
         assert page.evaluate(colors)==['rgb(254,201,135)','rgb(141,185,252)']
         screen('ready')
         page.evaluate('window.deny=true')
@@ -136,7 +139,6 @@ def check(engine,folder,output):
         screen('live')
         # An isolated tone should move the peak without moving any bar horizontally.
         positions="Array.from(document.querySelectorAll('#bars rect'),b=>b.getAttribute('x'))"
-        heights="Array.from(document.querySelectorAll('#bars rect'),b=>+b.getAttribute('height'))"
         xs=page.evaluate(positions)
         page.evaluate("tones.slice(1).forEach(t=>t.stop())")
         wait(lambda:page.evaluate(heights+".slice(30).every(h=>h<7)"))
@@ -150,24 +152,100 @@ def check(engine,folder,output):
         page.evaluate("testGain.gain.value=0")
         wait(lambda:page.evaluate(heights+".every(h=>h<6)"))
         screen('silence')
+        page.evaluate("testGain.gain.value=.42")
+        peak_bar=high.index(max(high))
+        wait(lambda:page.evaluate(heights+f"[{peak_bar}]>60"))
+        # Sample rendered frames while the server sends real protocol messages.
+        page.evaluate("""index => {
+          window.samples=[];
+          const bar=document.querySelectorAll('#bars rect')[index];
+          const haze=document.querySelector('#haze');
+          function sample(t){
+            samples.push({time:t,h:+bar.getAttribute('height'),hidden:haze.hidden,
+                          rgb:document.body.style.getPropertyValue('--haze').split(',').map(Number)});
+            requestAnimationFrame(sample);
+          }
+          requestAnimationFrame(sample);
+        }""",peak_bar)
+        configured=['rgb(255,149,138)','rgb(156,182,255)']
+        working=['rgb(156,182,255)','rgb(255,255,255)']
+        def settled():
+            return (page.evaluate(colors)==configured and page.evaluate(heights)==rest and
+                    page.evaluate("document.querySelector('#art').style.opacity==='0.72'"))
+        def take():
+            phone.begin(pcm.extend)
+            wait(lambda:phone.started.is_set())
+            assert not phone.error
+            wait(lambda:page.evaluate(heights+".slice(8,18).some(h=>h>40)"))
+            page.evaluate('samples.length=0')
+        def saw_mint():
+            return page.evaluate("samples.some(f=>f.rgb[1]>218)")
         phone.send('state',state='busy')
         page.locator('#action').click()
         wait(lambda:phone.session is None)
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         page.locator('body.busy').wait_for()
         assert page.locator('#action').is_disabled()
-        assert page.evaluate(colors)==['rgb(156,182,255)','rgb(255,255,255)']
+        wait(lambda:page.evaluate(colors)==working)
+        screen('settling')
+        wait(lambda:page.evaluate(heights)==rest)
+        stop_samples=page.evaluate('samples')
+        assert any(rest[peak_bar]+2<s['h']<58 for s in stop_samples)
+        assert any(160<s['rgb'][0]<250 for s in stop_samples)
+        assert not saw_mint()
         screen('busy')
+        page.evaluate('samples.length=0')
         phone.send('complete')
+        phone.send('state',state='idle')
         page.get_by_text('Ready to record',exact=True).wait_for()
-        assert page.evaluate(colors)==['rgb(255,149,138)','rgb(156,182,255)']
+        wait(saw_mint)
+        screen('success')
+        wait(settled)
+        frames=page.evaluate('samples')
+        peak=max(range(len(frames)),key=lambda i:frames[i]['rgb'][1])
+        assert any(155<s['rgb'][1]<210 for s in frames[peak:])
+        assert frames[-1]['time']-frames[peak]['time']>=540
+        screen('restored')
+        if output:
+            (output/(engine.name+'-frames.json')).write_text(json.dumps(dict(stop=stop_samples,success=frames)))
+
+        # No success is inferred from an early idle. A later explicit completion
+        # still counts, even with haze disabled. A restart cancels its fade.
+        phone.set_palette('#ff958a','#9cb6ff',False)
+        page.locator('#haze').wait_for(state='hidden')
+        take()
+        phone.send('state',state='busy')
+        phone.finish()
+        phone.send('state',state='idle')
+        wait(settled)
+        assert not saw_mint()
+        phone.send('complete')
+        wait(saw_mint)
+        assert page.evaluate('samples.every(f=>f.hidden)')
+        screen('no-haze')
+        take()
+        assert page.evaluate(colors)==configured
+        phone.send('state',state='busy')
+        phone.finish()
+        phone.send('state',state='error',message='No speech found')
+        phone.send('complete')
+        page.get_by_text('No speech found',exact=True).wait_for()
+        wait(settled)
+        assert not saw_mint()
+        phone.set_palette('#ff958a','#9cb6ff',True)
+        page.locator('#haze').wait_for(state='visible')
         page.emulate_media(color_scheme='dark',reduced_motion='reduce')
         page.set_viewport_size({'width':320,'height':568})
         screen('dark')
-        phone.begin(pcm.extend)
-        wait(lambda:phone.started.is_set())
-        assert not phone.error
-        wait(lambda:page.evaluate(heights+".some(h=>h>40)"))
+        take()
+        phone.send('state',state='busy')
+        phone.finish()
+        page.locator('body.busy').wait_for()
+        assert page.evaluate(heights)==rest and page.evaluate(colors)==working
+        phone.send('complete')
+        page.get_by_text('Transcribed on your PC',exact=False).wait_for()
+        assert settled() and not saw_mint()
+        take()
         assert page.locator('#leave').is_hidden()
         page.locator('#devices').tap()
         assert page.locator('#host').inner_text()=='127.0.0.1'
@@ -183,7 +261,8 @@ def check(engine,folder,output):
         assert not errors,errors
         print(json.dumps(dict(browser=engine.name,pcm_bytes=len(pcm),negative_auth=True,
                               microphone='synthetic',real_apple_device=False,palette=True,
-                              peak_bars=[low.index(max(low)),high.index(max(high))],silence=True)),flush=True)
+                              peak_bars=[low.index(max(low)),high.index(max(high))],silence=True,
+                              stop_frames=len(stop_samples),success_frames=len(frames))),flush=True)
     finally:
         phone.close()
         browser.close()

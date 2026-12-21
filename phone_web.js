@@ -16,7 +16,37 @@ sheet.onclick=e=>{
 // Accept the desktop's colors without allowing arbitrary remote CSS. Keep
 // dark hues recognizable by mixing in only enough white to lift contrast.
 const palette={record:'#8ee2b9',busy:'#7daffb',haze:true};
-let busy=false;
+let busy=false,awaitingResult=false;
+const EXIT=650;
+const looks={
+  idle:{work:0,mint:0,opacity:.72,haze:.72},
+  live:{work:0,mint:0,opacity:1,haze:.72},
+  busy:{work:1,mint:0,opacity:1,haze:.83},
+  success:{work:0,mint:1,opacity:1,haze:1}
+};
+let phase='idle',look={...looks.idle},fadeFrame,settleFrame;
+function smoothstep(start,duration){
+  const t=reduceMotion.matches?1:Math.min(1,(performance.now()-start)/duration);
+  return t*t*(3-2*t);
+}
+// Interrupt a fade from its currently visible mix. In particular a fast
+// decode can finish while the waveform is still changing to the busy tint.
+function transition(next){
+  if(next==='success' && reduceMotion.matches)next='idle';
+  if(phase===next){tint();return}
+  cancelAnimationFrame(fadeFrame);
+  phase=next;
+  const from={...look},to=looks[next],start=performance.now();
+  const duration=next==='idle'?EXIT:next==='busy'?240:180;
+  function paint(){
+    const t=next==='live'?1:smoothstep(start,duration);
+    for(const key in to)look[key]=from[key]+(to[key]-from[key])*t;
+    tint();
+    if(t<1)fadeFrame=requestAnimationFrame(paint);
+    else if(next==='success')transition('idle');
+  }
+  paint();
+}
 function visibleRGB(hex){
   const rgb=hex.slice(1).match(/../g).map(v=>parseInt(v,16));
   const light=rgb.map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
@@ -30,16 +60,20 @@ function tint(update){
     if(typeof update?.[key]==='string' && /^#[a-f\d]{6}$/i.test(update[key]))palette[key]=update[key];
   }
   if(typeof update?.haze==='boolean')palette.haze=update.haze;
-  const working=busy && !current;
-  const a=visibleRGB(working?palette.busy:palette.record);
-  const b=working?[255,255,255]:visibleRGB(palette.busy);
+  const record=visibleRGB(palette.record),work=visibleRGB(palette.busy);
+  const mix=(base,active,mint)=>base.map((v,i)=>Math.round(v*(1-look.work-look.mint)+
+      active[i]*look.work+mint[i]*look.mint));
+  const a=mix(record,work,[142,226,185]);
+  const b=mix(work,[255,255,255],[208,255,231]);
   const style=document.body.style;
   style.setProperty('--accent','rgb('+a+')');
   style.setProperty('--crest','rgb('+a+')');
   style.setProperty('--base','rgb('+b+')');
   style.setProperty('--haze',a.join(','));
   style.setProperty('--bloom',b.join(','));
-  document.body.classList.toggle('busy',working);
+  document.body.classList.toggle('busy',phase==='busy');
+  el('art').style.opacity=look.opacity;
+  el('haze').style.opacity=look.haze;
   el('haze').hidden=!palette.haze;
 }
 
@@ -66,6 +100,18 @@ function plot(data){
   });
 }
 plot(idle);
+// Audio capture ends immediately. Only the last rendered bar heights survive
+// while the shape returns to rest, independently of PC response timing.
+function settle(){
+  const from=levels.slice(),start=performance.now();
+  function paint(){
+    const t=smoothstep(start,EXIT);
+    if(t===1){settleFrame=null;plot(idle);return}
+    plot(idle.map((h,i)=>from[i]+(h-from[i])*t));
+    settleFrame=requestAnimationFrame(paint);
+  }
+  paint();
+}
 let ws,ctx,current,source,node,mic,timer,watchdog,requestTimer,started,linked=false,finished=false;
 let analyser,animation;
 function meter(id){
@@ -101,14 +147,15 @@ function meter(id){
       levels[i]+=(target-levels[i])*response;
       loudest=Math.max(loudest,levels[i]);
     }
-    el('haze').style.opacity=reduceMotion.matches ? .72 : .55+.45*loudest/95;
+    look.haze=reduceMotion.matches ? .72 : .55+.45*loudest/95;
+    el('haze').style.opacity=look.haze;
     plot(levels);
   }
   animation=requestAnimationFrame(draw);
 }
-function show(title,hint,text,live=false){
+function show(title,hint,text,live=false,success=false){
   clearTimeout(requestTimer);
-  tint();
+  transition(current?'live':busy?'busy':success?'success':'idle');
   document.body.classList.remove('invited');
   document.body.classList.toggle('linked',linked);
   document.body.classList.toggle('ready',linked && !current);
@@ -120,17 +167,16 @@ function show(title,hint,text,live=false){
   el('warning').hidden=!current;
   if(!live){
     el('clock').textContent='';
-    el('haze').style.opacity='';
-    plot(idle);
+    if(!settleFrame)plot(idle);
   }else{
     levels.fill(3);
     plot(levels);
     if(sheet.open)sheet.close();
   }
 }
-function ready(hint='Tap Record or hold Ctrl + Win on your PC.'){
+function ready(hint='Tap Record or hold Ctrl + Win on your PC.',success=false){
   busy=false;
-  show('Ready to record',hint,'Record');
+  show('Ready to record',hint,'Record',false,success);
 }
 function transcribing(){
   show('Transcribing…','Your PC is turning speech into text.',null);
@@ -147,7 +193,8 @@ function release(){
 function closeLink(reason){
   if(finished)return;
   if(sheet.open)sheet.close();
-  finished=true;linked=false;busy=false;clearTimeout(watchdog);release();
+  finished=true;linked=false;busy=false;awaitingResult=false;clearTimeout(watchdog);release();
+  cancelAnimationFrame(settleFrame);settleFrame=null;
   if(ws)ws.close();if(ctx)ctx.close().catch(()=>{});
   show('Disconnected',reason+' Start a new browser link in Murmur on your PC.',null);
   action.hidden=true;
@@ -166,7 +213,8 @@ function failed(id,message){
 }
 async function start(id){
   if(current || document.hidden){command('error',{id,message:'Open the microphone page first.'});return}
-  busy=false;current=id;
+  cancelAnimationFrame(settleFrame);settleFrame=null;
+  awaitingResult=false;busy=false;current=id;
   show('Starting microphone','Allow microphone access if prompted.','Cancel');
   try{
     await ctx.resume();
@@ -222,10 +270,15 @@ function receive(e){
   else if(m.op==='hello_ack'){linked=true;ready()}
   else if(m.op==='start')start(m.id);
   else if(m.op==='stop' && current===m.id){
+    awaitingResult=!!mic;
+    if(awaitingResult)settle();
     release();command('ended',{id:m.id});
     if(busy)transcribing();else ready('Audio sent. Check Murmur on your PC.');
-  }else if(m.op==='complete' && !current)ready('Transcribed on your PC. Tap Record to start again.');
-  else if(m.op==='state' && !current){
+  }else if(m.op==='complete' && !current && awaitingResult){
+    awaitingResult=false;
+    ready('Transcribed on your PC. Tap Record to start again.',true);
+  }else if(m.op==='state' && !current){
+    if(m.state==='error'||m.state==='select_phone')awaitingResult=false;
     if(busy)transcribing();
     else if(m.state==='error')ready(m.message || 'Check Murmur on the PC.');
     else if(m.state==='select_phone')ready('Finish connecting in the PC microphone panel.');

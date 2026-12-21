@@ -64,13 +64,8 @@ body.live #action #stopIcon,body.ready #action #micIcon,body.invited #action #li
     radial-gradient(ellipse 77% 37% at 96% 101%,rgba(var(--bloom),.34),transparent 85%);
 }
 #art { height:calc(clamp(68px,17vh,158px) + env(safe-area-inset-bottom)); opacity:.72 }
-.live #art,.busy #art { opacity:1 }
 #tip { stop-color:var(--crest) }
 #foot { stop-color:var(--base) }
-@media(prefers-reduced-motion:no-preference) {
-  #tip,#foot { transition:stop-color 240ms ease }
-  #action { transition:background-color 180ms ease }
-}
 dialog {
   background:var(--panel); color:var(--ink); border:1px solid #ffffff12; border-radius:28px;
   width:min(calc(100% - 24px),420px); padding:20px 22px 24px;
