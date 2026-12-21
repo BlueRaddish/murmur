@@ -16,12 +16,8 @@
 body {
   margin:0; background:var(--bg); color:var(--ink);
   font:16px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
-  --accent:var(--mint); --crest:#86f3cf; --base:#178b9d;
-  --haze:25,154,122; --bloom:13,120,155;
-}
-body.live {
-  --accent:var(--warm); --solid:#30100e; --crest:#ffd8a6; --base:#f14a6e;
-  --haze:250,93,67; --bloom:215,42,101;
+  --accent:var(--mint); --crest:#8ee2b9; --base:#7daffb;
+  --haze:142,226,185; --bloom:125,175,251;
 }
 main {
   position:relative; isolation:isolate; min-height:100vh; min-height:100dvh;
@@ -64,13 +60,17 @@ body.live #action #stopIcon,body.ready #action #micIcon,body.invited #action #li
 #haze,#art { position:absolute; z-index:-1; width:100%; left:0; bottom:0; pointer-events:none }
 #haze {
   height:100%; opacity:.72;
-  background:radial-gradient(ellipse 84% 47% at 38% 106%,rgba(var(--haze),.55),transparent 82%),
-    radial-gradient(ellipse 77% 37% at 96% 101%,rgba(var(--bloom),.48),transparent 85%);
+  background:radial-gradient(ellipse 84% 47% at 29% 106%,rgba(var(--haze),.38),transparent 82%),
+    radial-gradient(ellipse 77% 37% at 96% 101%,rgba(var(--bloom),.34),transparent 85%);
 }
 #art { height:calc(clamp(68px,17vh,158px) + env(safe-area-inset-bottom)); opacity:.72 }
-.live #art { opacity:1 }
+.live #art,.busy #art { opacity:1 }
 #tip { stop-color:var(--crest) }
 #foot { stop-color:var(--base) }
+@media(prefers-reduced-motion:no-preference) {
+  #tip,#foot { transition:stop-color 240ms ease }
+  #action { transition:background-color 180ms ease }
+}
 dialog {
   background:var(--panel); color:var(--ink); border:1px solid #ffffff12; border-radius:28px;
   width:min(calc(100% - 24px),420px); padding:20px 22px 24px;

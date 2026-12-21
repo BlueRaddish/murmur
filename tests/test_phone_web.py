@@ -43,6 +43,7 @@ async def reject_invalid_invites(stream):
 def check(engine,folder,output):
     stream=BrowserStream(folder)
     phone=Companion()
+    phone.set_palette('#fec987','#8db9fc',True)
     pcm=bytearray()
     errors=[]
     def open_link():
@@ -73,13 +74,16 @@ def check(engine,folder,output):
           window.requestCount++;
           if(window.deny) throw new Error('denied');
           const ctx=window.testContext=new AudioContext();
-          const tone=ctx.createOscillator(),dest=ctx.createMediaStreamDestination();
-          const gain=ctx.createGain();
-          for(let i=0;i<80;i++){
-            const level=.003+.4*Math.pow(Math.sin(i*.43),8)*(.2+.8*Math.abs(Math.sin(i*1.3)));
-            gain.gain.setValueAtTime(level,ctx.currentTime+i*.055);
-          }
-          tone.connect(gain);gain.connect(dest);tone.start();await ctx.resume();
+          const dest=ctx.createMediaStreamDestination();
+          const gain=window.testGain=ctx.createGain();
+          gain.gain.value=.16;
+          window.tones=[220,310,440,610,900,1080,1530,2140,3550,5110].map((f,i)=>{
+            const tone=ctx.createOscillator(),volume=ctx.createGain();
+            tone.frequency.value=f;
+            volume.gain.value=[1,.08,.36,.04,.7,.18,.014,.22,.06,.025][i];
+            tone.connect(volume);volume.connect(gain);tone.start();return tone;
+          });
+          gain.connect(dest);await ctx.resume();
           window.lastTrack=dest.stream.getAudioTracks()[0];return dest.stream;
         }});""")
         page.set_default_timeout(8500)
@@ -89,7 +93,9 @@ def check(engine,folder,output):
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             assert page.evaluate("getComputedStyle(document.body).backgroundColor==='rgb(9, 13, 16)'")
             assert page.evaluate("Math.abs(document.querySelector('#art').getBoundingClientRect().bottom-innerHeight)<2")
-            if output: page.screenshot(path=str(output/(engine.name+'-'+state+'.png')),full_page=True)
+            if output:
+                page.evaluate("Promise.all(document.getAnimations().map(a=>a.finished))")
+                page.screenshot(path=str(output/(engine.name+'-'+state+'.png')),full_page=True)
         screen('connect')
         page.locator('#action').click()
         if not page.evaluate('!!navigator.mediaDevices && !!window.AudioContext'):
@@ -102,6 +108,9 @@ def check(engine,folder,output):
             return
         page.get_by_text('Ready to record',exact=True).wait_for()
         assert phone.connected and page.evaluate('window.requestCount')==0
+        colors="['--crest','--base'].map(k=>document.body.style.getPropertyValue(k))"
+        assert page.evaluate(colors)==['rgb(254,201,135)','rgb(141,185,252)']
+        screen('ready')
         page.evaluate('window.deny=true')
         page.locator('#action').click()
         page.get_by_text('Allow microphone access',exact=False).wait_for()
@@ -113,20 +122,52 @@ def check(engine,folder,output):
         page.get_by_text('Recording',exact=True).wait_for()
         wait(lambda:len(pcm)>88500)
         assert any(pcm)
+        phone.set_palette('#010101','#050509',False)
+        page.locator('#haze').wait_for(state='hidden')
+        assert page.evaluate("document.body.style.getPropertyValue('--haze').split(',').every(c=>+c>140)")
+        screen('contrast')
+        phone.set_palette('#ff958a','#9cb6ff',True)
+        page.locator('#haze').wait_for(state='visible')
+        assert page.evaluate(colors)==['rgb(255,149,138)','rgb(156,182,255)']
         bars=page.locator('#bars rect').evaluate_all(
             "nodes=>nodes.map(b=>[+b.getAttribute('y'),+b.getAttribute('height')])")
         assert len(bars)>40 and all(y>=0 and abs(y+h-102)<.001 for y,h in bars)
         assert max(h for y,h in bars)-min(h for y,h in bars)>20
         screen('live')
+        # An isolated tone should move the peak without moving any bar horizontally.
+        positions="Array.from(document.querySelectorAll('#bars rect'),b=>b.getAttribute('x'))"
+        heights="Array.from(document.querySelectorAll('#bars rect'),b=>+b.getAttribute('height'))"
+        xs=page.evaluate(positions)
+        page.evaluate("tones.slice(1).forEach(t=>t.stop())")
+        wait(lambda:page.evaluate(heights+".slice(30).every(h=>h<7)"))
+        low=page.evaluate(heights)
+        page.evaluate("tones[0].frequency.value=2100")
+        wait(lambda:page.evaluate(heights+".slice(0,30).every(h=>h<7)"))
+        high=page.evaluate(heights)
+        assert min(max(low),max(high))>40
+        assert high.index(max(high))-low.index(max(low))>20
+        assert page.evaluate(positions)==xs
+        page.evaluate("testGain.gain.value=0")
+        wait(lambda:page.evaluate(heights+".every(h=>h<6)"))
+        screen('silence')
+        phone.send('state',state='busy')
         page.locator('#action').click()
         wait(lambda:phone.session is None)
         assert page.evaluate("window.lastTrack.readyState==='ended'")
+        page.locator('body.busy').wait_for()
+        assert page.locator('#action').is_disabled()
+        assert page.evaluate(colors)==['rgb(156,182,255)','rgb(255,255,255)']
+        screen('busy')
+        phone.send('complete')
+        page.get_by_text('Ready to record',exact=True).wait_for()
+        assert page.evaluate(colors)==['rgb(255,149,138)','rgb(156,182,255)']
         page.emulate_media(color_scheme='dark',reduced_motion='reduce')
         page.set_viewport_size({'width':320,'height':568})
         screen('dark')
         phone.begin(pcm.extend)
         wait(lambda:phone.started.is_set())
         assert not phone.error
+        wait(lambda:page.evaluate(heights+".some(h=>h>40)"))
         assert page.locator('#leave').is_hidden()
         page.locator('#devices').tap()
         assert page.locator('#host').inner_text()=='127.0.0.1'
@@ -141,7 +182,8 @@ def check(engine,folder,output):
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         assert not errors,errors
         print(json.dumps(dict(browser=engine.name,pcm_bytes=len(pcm),negative_auth=True,
-                              microphone='synthetic',real_apple_device=False)),flush=True)
+                              microphone='synthetic',real_apple_device=False,palette=True,
+                              peak_bars=[low.index(max(low)),high.index(max(high))],silence=True)),flush=True)
     finally:
         phone.close()
         browser.close()

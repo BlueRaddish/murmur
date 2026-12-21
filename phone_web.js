@@ -13,7 +13,38 @@ sheet.onclick=e=>{
   if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)sheet.close();
 };
 
-// Idle is a still illustration. During a take only measured levels scroll past the baseline.
+// Accept the desktop's colors without allowing arbitrary remote CSS. Keep
+// dark hues recognizable by mixing in only enough white to lift contrast.
+const palette={record:'#8ee2b9',busy:'#7daffb',haze:true};
+let busy=false;
+function visibleRGB(hex){
+  const rgb=hex.slice(1).match(/../g).map(v=>parseInt(v,16));
+  const light=rgb.map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+  const luminance=.2126*light[0]+.7152*light[1]+.0722*light[2];
+  if(luminance>=.34)return rgb;
+  const lift=(.34-luminance)/(1-luminance);
+  return light.map(v=>Math.round(255*(1.055*(v+(1-v)*lift)**(1/2.4)-.055)));
+}
+function tint(update){
+  for(const key of ['record','busy']){
+    if(typeof update?.[key]==='string' && /^#[a-f\d]{6}$/i.test(update[key]))palette[key]=update[key];
+  }
+  if(typeof update?.haze==='boolean')palette.haze=update.haze;
+  const working=busy && !current;
+  const a=visibleRGB(working?palette.busy:palette.record);
+  const b=working?[255,255,255]:visibleRGB(palette.busy);
+  const style=document.body.style;
+  style.setProperty('--accent','rgb('+a+')');
+  style.setProperty('--crest','rgb('+a+')');
+  style.setProperty('--base','rgb('+b+')');
+  style.setProperty('--haze',a.join(','));
+  style.setProperty('--bloom',b.join(','));
+  document.body.classList.toggle('busy',working);
+  el('haze').hidden=!palette.haze;
+}
+
+// Each bar keeps the same frequency band for the whole take. The idle
+// silhouette is static and never mixed with live microphone measurements.
 const bars=Array.from({length:65},(_,i)=>{
   const bar=document.createElementNS('http://www.w3.org/2000/svg','rect');
   bar.setAttribute('x',i*6+1.35);
@@ -36,8 +67,48 @@ function plot(data){
 }
 plot(idle);
 let ws,ctx,current,source,node,mic,timer,watchdog,requestTimer,started,linked=false,finished=false;
+let analyser,animation;
+function meter(id){
+  analyser=ctx.createAnalyser();
+  analyser.fftSize=2048;
+  analyser.smoothingTimeConstant=0;
+  source.connect(analyser);
+  const spectrum=new Float32Array(analyser.frequencyBinCount);
+  const hz=ctx.sampleRate/analyser.fftSize;
+  const bands=bars.map((_,i)=>{
+    const center=85*Math.pow(72,i/(bars.length-1));
+    const width=Math.max(hz,center*.10);
+    return [Math.max(1,Math.floor((center-width)/hz)),
+            Math.min(spectrum.length-1,Math.ceil((center+width)/hz))];
+  });
+  let last=0;
+  function draw(now){
+    if(current!==id)return;
+    animation=requestAnimationFrame(draw);
+    const delta=now-last;
+    if(delta<(reduceMotion.matches?220:16))return;
+    last=now;
+    analyser.getFloatFrequencyData(spectrum);
+    let loudest=0;
+    for(let i=0;i<bands.length;i++){
+      const [lo,hi]=bands[i];
+      let db=-80;
+      for(let j=lo;j<=hi;j++)db=Math.max(db,spectrum[j]);
+      const amplitude=Math.max(0,Math.min(1,(db+72)/60));
+      const target=3+92*amplitude**1.5;
+      const tau=target>levels[i]?24:155;
+      const response=reduceMotion.matches?1:1-Math.exp(-delta/tau);
+      levels[i]+=(target-levels[i])*response;
+      loudest=Math.max(loudest,levels[i]);
+    }
+    el('haze').style.opacity=reduceMotion.matches ? .72 : .55+.45*loudest/95;
+    plot(levels);
+  }
+  animation=requestAnimationFrame(draw);
+}
 function show(title,hint,text,live=false){
   clearTimeout(requestTimer);
+  tint();
   document.body.classList.remove('invited');
   document.body.classList.toggle('linked',linked);
   document.body.classList.toggle('ready',linked && !current);
@@ -58,10 +129,16 @@ function show(title,hint,text,live=false){
   }
 }
 function ready(hint='Tap Record or hold Ctrl + Win on your PC.'){
+  busy=false;
   show('Ready to record',hint,'Record');
+}
+function transcribing(){
+  show('Transcribing…','Your PC is turning speech into text.',null);
 }
 function release(){
   current=null;clearInterval(timer);
+  cancelAnimationFrame(animation);
+  if(analyser){analyser.disconnect();analyser=null}
   if(node){node.onaudioprocess=null;node.disconnect();node=null}
   if(source){source.disconnect();source=null}
   if(mic){mic.getTracks().forEach(track=>track.stop());mic=null}
@@ -70,7 +147,7 @@ function release(){
 function closeLink(reason){
   if(finished)return;
   if(sheet.open)sheet.close();
-  finished=true;linked=false;clearTimeout(watchdog);release();
+  finished=true;linked=false;busy=false;clearTimeout(watchdog);release();
   if(ws)ws.close();if(ctx)ctx.close().catch(()=>{});
   show('Disconnected',reason+' Start a new browser link in Murmur on your PC.',null);
   action.hidden=true;
@@ -89,7 +166,7 @@ function failed(id,message){
 }
 async function start(id){
   if(current || document.hidden){command('error',{id,message:'Open the microphone page first.'});return}
-  current=id;
+  busy=false;current=id;
   show('Starting microphone','Allow microphone access if prompted.','Cancel');
   try{
     await ctx.resume();
@@ -103,37 +180,26 @@ async function start(id){
     source=ctx.createMediaStreamSource(mic);
     node=ctx.createScriptProcessor(1024,1,1);
     const uuid=Uint8Array.from(id.replaceAll('-','').match(/../g),x=>parseInt(x,16));
-    let phase=0,sum=0,count=0,lastPlot=0,peak=0;
+    let phase=0,sum=0,count=0;
     node.onaudioprocess=e=>{
       if(current!==id)return;
       const input=e.inputBuffer.getChannelData(0), packet=new Uint8Array(16+input.length*2);
       packet.set(uuid);
       const view=new DataView(packet.buffer);
-      let pos=16,energy=0;
+      let pos=16;
       for(const v of input){
-        sum+=v;count++;phase+=16000;energy+=v*v;
+        sum+=v;count++;phase+=16000;
         if(phase>=ctx.sampleRate){
           view.setInt16(pos,Math.max(-32768,Math.min(32767,Math.round(32768*sum/count))),true);
           pos+=2;phase-=ctx.sampleRate;sum=0;count=0;
         }
       }
       if(pos>16)send(2,packet.subarray(0,pos));
-      if(current!==id)return;
-      peak=Math.max(peak,Math.sqrt(energy/input.length));
-      const now=performance.now();
-      if(now-lastPlot>=(reduceMotion.matches?240:38)){
-        lastPlot=now;
-        // A logarithmic scale keeps quiet speech legible without flattening normal peaks.
-        const volume=Math.min(1,Math.log1p(peak*72)/Math.log(73));
-        levels.shift();levels.push(3+92*volume);
-        el('haze').style.opacity=.65+.35*volume;
-        plot(levels);
-        peak=0;
-      }
     };
     source.connect(node);node.connect(ctx.destination);
     started=performance.now();command('started',{id});
     show('Recording','Keep this page open while you dictate.','Stop & transcribe',true);
+    meter(id);
     function update(){
       const seconds=Math.floor((performance.now()-started)/1000);
       if(seconds>=1800){failed(id,'30-minute recording limit reached.');return}
@@ -150,14 +216,18 @@ function receive(e){
   const frame=new Uint8Array(e.data);
   if(frame[4]!==1 || new DataView(e.data).getUint32(0)!==frame.length-4)throw Error();
   const m=JSON.parse(decode.decode(frame.subarray(5)));
+  if(m.palette)tint(m.palette);
+  if(m.op==='state')busy=m.state==='busy';
   if(m.op==='ping')command('pong');
   else if(m.op==='hello_ack'){linked=true;ready()}
   else if(m.op==='start')start(m.id);
   else if(m.op==='stop' && current===m.id){
-    release();command('ended',{id:m.id});ready('Audio sent. Check Murmur on your PC.');
+    release();command('ended',{id:m.id});
+    if(busy)transcribing();else ready('Audio sent. Check Murmur on your PC.');
   }else if(m.op==='complete' && !current)ready('Transcribed on your PC. Tap Record to start again.');
   else if(m.op==='state' && !current){
-    if(m.state==='error')ready(m.message || 'Check Murmur on the PC.');
+    if(busy)transcribing();
+    else if(m.state==='error')ready(m.message || 'Check Murmur on the PC.');
     else if(m.state==='select_phone')ready('Finish connecting in the PC microphone panel.');
     else if(action.disabled && m.state==='idle')ready();
   }
