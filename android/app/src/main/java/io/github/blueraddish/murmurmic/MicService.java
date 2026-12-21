@@ -13,6 +13,8 @@ import java.util.UUID;
 import java.util.concurrent.*;
 
 public class MicService extends Service {
+    private static final UUID LAB_SERVICE=UUID.fromString("c8a8b041-48ae-45bf-bd8b-7fd5e0e045f2");
+    private static final String APP_NAME=BuildConfig.LAB?"Murmur Lab":"Murmur Mic";
     static volatile MicService instance;
     static volatile String status="Bluetooth link is off";
     static volatile boolean linked=false,recording=false;
@@ -31,6 +33,8 @@ public class MicService extends Service {
     volatile String takeId;
     volatile Thread captureThread;
     String allowedPc;
+    private String libraryRequest;
+    private JSONObject libraryReply;
 
     @Override public void onCreate() {
         super.onCreate(); instance=this;
@@ -58,7 +62,7 @@ public class MicService extends Service {
     Notification notification(String text) {
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent off=PendingIntent.getService(this,1,new Intent(this,MicService.class).setAction("off"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification.Builder builder=new Notification.Builder(this,"link").setSmallIcon(R.drawable.murmur_mark).setContentTitle("Murmur Mic").setContentText(text).setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Disconnect",off).build());
+        Notification.Builder builder=new Notification.Builder(this,"link").setSmallIcon(R.drawable.murmur_mark).setContentTitle(APP_NAME).setContentText(text).setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Disconnect",off).build());
         if(recording) {
             PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,MicService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             builder.addAction(new Notification.Action.Builder(null,"Stop recording",stop).build());
@@ -73,7 +77,7 @@ public class MicService extends Service {
         try {
             BluetoothAdapter adapter=getSystemService(BluetoothManager.class).getAdapter();
             if(adapter==null || !adapter.isEnabled()) throw new Exception("Turn Bluetooth on, then enable the link again");
-            server=adapter.listenUsingRfcommWithServiceRecord("Murmur Mic",Wire.SERVICE);
+            server=adapter.listenUsingRfcommWithServiceRecord(APP_NAME,BuildConfig.LAB?LAB_SERVICE:Wire.SERVICE);
             while(running) {
                 update("Ready — connect from Murmur on your PC");
                 BluetoothSocket socket=server.accept();
@@ -83,7 +87,8 @@ public class MicService extends Service {
                 try {
                     Wire channel=new Wire(socket.getInputStream(),socket.getOutputStream()); wire=channel;
                     lastPc=SystemClock.elapsedRealtime();
-                    channel.command("hello","version",1,"rate",16000,"format","s16le-mono");
+                    if(BuildConfig.LAB) channel.command("hello","version",1,"rate",16000,"format","s16le-mono","lab",true);
+                    else channel.command("hello","version",1,"rate",16000,"format","s16le-mono");
                     Wire.Frame hello=channel.read();
                     if(hello.kind!=Wire.CONTROL) throw new Exception("Invalid PC handshake");
                     JSONObject response=new JSONObject(new String(hello.data,StandardCharsets.UTF_8));
@@ -96,6 +101,7 @@ public class MicService extends Service {
                         lastPc=SystemClock.elapsedRealtime();
                         String op=message.getString("op");
                         if("ping".equals(op)) channel.command("pong");
+                        else if(BuildConfig.LAB && "library".equals(op)) receiveLibrary(channel,message);
                         else if("start".equals(op)) startCapture(channel,message.getString("id"));
                         else if("stop".equals(op)) {
                             if(message.optString("id").equals(takeId)) stopCapture();
@@ -109,7 +115,7 @@ public class MicService extends Service {
                 } catch(Exception error) {
                     if(running) { problem=recording?"Connection lost. Recording cancelled. Reconnect from your PC.":"Link closed. Reconnect from Murmur on your PC."; }
                 } finally {
-                    linked=false; wire=null; stopCapture();
+                    linked=false; wire=null; clearLibrary(); stopCapture();
                     Thread finishing=captureThread;
                     if(finishing!=null) try { finishing.join(2000); } catch(InterruptedException ignored) { Thread.currentThread().interrupt(); }
                     try { socket.close(); } catch(Exception ignored) {}
@@ -121,6 +127,48 @@ public class MicService extends Service {
             stopSelf();
         }
     }
+    // A single pending query, scoped to the authenticated socket. Never keep a
+    // reference to the Activity or hand a response to a replacement connection.
+    static Wire libraryLink() {
+        MicService s=instance;
+        return BuildConfig.LAB && s!=null && s.running && linked?s.wire:null;
+    }
+    synchronized boolean queryLibrary(Wire channel,String request,String action,int offset,String id) {
+        if(channel==null || channel!=libraryLink() || recording || instance!=this) return false;
+        libraryRequest=request;
+        libraryReply=null;
+        try {
+            actions.execute(()->{
+                synchronized(this) {
+                    if(!request.equals(libraryRequest) || channel!=libraryLink()) return;
+                }
+                try {
+                    if("list".equals(action))
+                        channel.command("library","request",request,"action",action,"offset",offset);
+                    else channel.command("library","request",request,"action",action,"id",id);
+                } catch(Exception e) {
+                    // Only close the failed socket, even if another link has since opened.
+                    if(channel==wire) try { channel.input.close(); } catch(Exception ignored) {}
+                }
+            });
+            return true;
+        } catch(RejectedExecutionException e) { clearLibrary(); return false; }
+    }
+    private synchronized void receiveLibrary(Wire channel,JSONObject reply) {
+        if(channel==libraryLink() && libraryRequest!=null && libraryRequest.equals(reply.optString("request")))
+            libraryReply=reply;
+    }
+    synchronized JSONObject pollLibrary(Wire channel,String request) {
+        if(channel!=libraryLink() || !request.equals(libraryRequest) || libraryReply==null) return null;
+        JSONObject reply=libraryReply;
+        clearLibrary();
+        return reply;
+    }
+    synchronized void cancelLibrary(String request) {
+        if(request!=null && request.equals(libraryRequest)) clearLibrary();
+    }
+    private synchronized void clearLibrary() { libraryRequest=null; libraryReply=null; }
+
     public void request(boolean start) {
         if(!running || actions.isShutdown()) return;
         try { actions.execute(()->{
@@ -195,7 +243,7 @@ public class MicService extends Service {
         }
     }
     void disconnect(String reason) {
-        problem=reason; linked=false; stopCapture();
+        problem=reason; linked=false; clearLibrary(); stopCapture();
         BluetoothSocket socket=peer;
         if(socket!=null) try { socket.close(); } catch(Exception ignored) {}
     }

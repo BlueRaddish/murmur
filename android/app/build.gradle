@@ -4,13 +4,25 @@ android {
     compileSdk 36
     defaultConfig {
         applicationId 'io.github.blueraddish.murmurmic'
+        resValue 'string', 'app_name', 'Murmur Mic'
+        buildConfigField 'boolean', 'LAB', 'false'
         minSdk 29
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode 3
+        versionName '0.3.0'
         testInstrumentationRunner 'io.github.blueraddish.murmurmic.LinkChecks'
     }
-    buildTypes { release { minifyEnabled false } }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        release { minifyEnabled false }
+        lab {
+            initWith debug
+            applicationIdSuffix '.lab'
+            versionNameSuffix '-lab'
+            resValue 'string', 'app_name', 'Murmur Lab'
+            buildConfigField 'boolean', 'LAB', 'true'
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
