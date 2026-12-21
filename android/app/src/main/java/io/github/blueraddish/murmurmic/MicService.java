@@ -18,7 +18,8 @@ public class MicService extends Service {
     static volatile MicService instance;
     static volatile String status="Bluetooth link is off";
     static volatile boolean linked=false,recording=false;
-    static volatile float level=0;
+    static volatile PhonePalette palette=PhonePalette.DEFAULT;
+    static volatile float[] spectrum;
     static volatile long startedAt;
     static volatile String problem="";
     final Object gate=new Object();
@@ -93,6 +94,7 @@ public class MicService extends Service {
                     if(hello.kind!=Wire.CONTROL) throw new Exception("Invalid PC handshake");
                     JSONObject response=new JSONObject(new String(hello.data,StandardCharsets.UTF_8));
                     if(!"hello_ack".equals(response.optString("op")) || response.optInt("version")!=1) throw new Exception("Update the Murmur desktop companion");
+                    palette=PhonePalette.read(response,PhonePalette.DEFAULT);
                     linked=true; problem=""; update("Connected — phone microphone is off");
                     while(running && peer==socket) {
                         Wire.Frame frame=channel.read();
@@ -100,6 +102,7 @@ public class MicService extends Service {
                         JSONObject message=new JSONObject(new String(frame.data,StandardCharsets.UTF_8));
                         lastPc=SystemClock.elapsedRealtime();
                         String op=message.getString("op");
+                        palette=PhonePalette.read(message,palette);
                         if("ping".equals(op)) channel.command("pong");
                         else if(BuildConfig.LAB && "library".equals(op)) receiveLibrary(channel,message);
                         else if("start".equals(op)) startCapture(channel,message.getString("id"));
@@ -202,7 +205,8 @@ public class MicService extends Service {
                 audio=recorder; recorder.startRecording();
             }
             channel.command("started","id",id); update("Recording — tap Stop when finished");
-            short[] samples=new short[320];
+            VoiceBands meter=new VoiceBands();
+            short[] samples=new short[VoiceBands.SIZE];
             UUID token=UUID.fromString(id);
             long total=0;
             while(recording && wire==channel && id.equals(takeId)) {
@@ -216,10 +220,9 @@ public class MicService extends Service {
                 ByteBuffer packet=ByteBuffer.allocate(16+read*2).order(ByteOrder.BIG_ENDIAN);
                 packet.putLong(token.getMostSignificantBits()).putLong(token.getLeastSignificantBits());
                 packet.order(ByteOrder.LITTLE_ENDIAN);
-                double sum=0;
-                for(int i=0;i<read;i++) { packet.putShort(samples[i]); double v=samples[i]/32768.0; sum+=v*v; }
-                level=(float)Math.sqrt(sum/read);
+                packet.asShortBuffer().put(samples,0,read);
                 channel.send(Wire.PCM,packet.array());
+                spectrum=meter.measure(samples,read);
             }
         } catch(Exception error) {
             problem=error.getMessage()==null?"Microphone failed":error.getMessage();
@@ -228,7 +231,7 @@ public class MicService extends Service {
             synchronized(gate) {
                 if(recorder!=null) { try { recorder.stop(); } catch(Exception ignored) {} recorder.release(); }
                 if(audio==recorder) audio=null;
-                recording=false; level=0;
+                recording=false; spectrum=null;
             }
             if(wake.isHeld()) wake.release();
             try { channel.command("ended","id",id); } catch(Exception ignored) {}

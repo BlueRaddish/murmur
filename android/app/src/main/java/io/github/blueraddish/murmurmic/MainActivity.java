@@ -284,16 +284,19 @@ public class MainActivity extends Activity {
         long now=SystemClock.elapsedRealtime();
         if(!linked || live==pendingStart || !MicService.problem.isEmpty()) pendingUntil=0;
         if(pendingUntil>0 && now>=pendingUntil) { pendingUntil=0; localError="No response from Murmur. Check your PC and try again."; }
-        signal.sample(live,MicService.level);
+        String status=MicService.status, problem=MicService.problem.isEmpty()?localError:MicService.problem;
+        boolean busy=linked && !live && status.startsWith("Transcribing");
+        PhonePalette colors=linked?MicService.palette:PhonePalette.DEFAULT;
+        signal.sample(live,busy,colors);
         if(live) {
             long s=Math.max(0,now-MicService.startedAt)/1000;
             String elapsed=String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);
             if(!elapsed.contentEquals(clock.getText())) clock.setText(elapsed);
         }
-        String status=MicService.status, problem=MicService.problem.isEmpty()?localError:MicService.problem;
-        String key=Arrays.asList(active,linked,live,permitted(),denied,enabled,computers.size(),selected,status,problem,pendingUntil).toString();
+        String key=Arrays.asList(active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
+        int tint=PhonePalette.readable(busy?colors.busy:colors.record);
         String title,hint,action;
         int glyph=0;
         if(linked) {
@@ -325,27 +328,27 @@ public class MainActivity extends Activity {
         boolean locked=live || pendingUntil!=0;
         if(locked && picker!=null) picker.dismiss();
         devices.setEnabled(!locked);
-        devices.setColorFilter(live?muted:linked?accent:ink);
+        devices.setColorFilter(live?muted:linked?tint:ink);
         devices.setBackground(ripple(linked&&!live?getColor(R.color.soft):paper,ink,48));
         if(history!=null) { history.setEnabled(!locked); history.setAlpha(locked?.5f:1f); }
         clock.setVisibility(live?View.VISIBLE:View.GONE);
         state.setTextSize(live?18:getResources().getConfiguration().screenWidthDp<340?25:31);
-        state.setTextColor(live?stop:ink);
+        state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
         detail.setText(hint);
         detail.setCompoundDrawablePadding(dp(8));
         Drawable dot=null;
         if(linked) {
-            dot=plate(live?stop:accent,8);
+            dot=plate(tint,8);
             dot.setBounds(0,0,dp(8),dp(8));
         }
         detail.setCompoundDrawablesRelative(dot,null,null,null);
         error.setText(problem); error.setVisibility(problem.isEmpty()?View.GONE:View.VISIBLE);
         primary.setEnabled(pendingUntil==0);
         primary.setText(pendingUntil==0?action:pendingStart?"Starting…":"Stopping…");
-        int fg=live?0xff330f10:onAccent;
+        int fg=0xff090d10;
         primary.setTextColor(fg);
-        primary.setBackground(ripple(live?stop:accent,fg,50));
+        primary.setBackground(ripple(tint,fg,50));
         Drawable symbol=null;
         if(glyph!=0 && pendingUntil==0) {
             symbol=getDrawable(glyph).mutate(); symbol.setTint(fg);
