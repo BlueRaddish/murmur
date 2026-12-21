@@ -1319,6 +1319,7 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
     import pystray
     from overlay import Overlay, set_dpi_aware
     from window import AppWindow, History
+    from phone_library import reply as library_reply
     from prompting import promptify
     from prompting import vault
     from plugins import PluginManager
@@ -1465,6 +1466,14 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
                         icon.title = "murmur voice: needs attention in Plugins"
                 icon.update_menu()
             overlay.tick()
+            app = holder["app"]
+            if app and app.phone.lab and not app.phone.library.empty():
+                def handle_library(request):
+                    if app.recording or app.pending or not cfg.get("phone_enabled"):
+                        return dict(request=request.get("request"),action=request.get("action"),
+                                    error="Finish recording and connecting first.")
+                    return library_reply(history,request,win.open_phone_prompt)
+                app.phone.serve_library(handle_library)
         except Exception as e:   # a draw bug must not stop the timer (the overlay would freeze)
             log(f"overlay: {e}")
         root.after(FRAME_MS, tick)

@@ -10,8 +10,8 @@ class PhoneWindow:
         self.app,self.cfg,self.on_save = app,cfg,on_save
         self.window = w = tk.Toplevel(root)
         w.title('Murmur · Phone microphone')
-        w.geometry('640x545')
-        w.minsize(600,525)
+        w.geometry('660x600')
+        w.minsize(620,580)
         self.result = None
         self.connecting = False
         self.connection_generation = 0
@@ -21,7 +21,7 @@ class PhoneWindow:
         body = ttk.Frame(w,padding=24)
         body.pack(fill='both',expand=True)
         ttk.Label(body,text='Phone microphone',font=('Segoe UI',20,'bold')).pack(anchor='w')
-        ttk.Label(body,text='Connect Android over Bluetooth, or use a browser on the same Wi-Fi. Murmur transcribes and types on this PC.',font=('Segoe UI',11),wraplength=540).pack(anchor='w',pady=(8,16))
+        ttk.Label(body,text='Use Android over Bluetooth or a browser on the same Wi-Fi.',font=('Segoe UI',11),wraplength=540).pack(anchor='w',pady=(8,16))
         self.state = tk.StringVar(value=app.phone.status)
         ttk.Label(body,textvariable=self.state,wraplength=535).pack(anchor='w',fill='x',pady=(0,14))
         self.choice = ttk.Combobox(body,state='readonly')
@@ -34,9 +34,12 @@ class PhoneWindow:
         self.disconnect_button.pack(side='left',padx=8)
         ttk.Button(buttons,text='Refresh',command=self.refresh).pack(side='right')
         ttk.Button(body,text='Windows Bluetooth settings',command=lambda:os.startfile('ms-settings:bluetooth')).pack(anchor='w')
-        ttk.Label(body,text='1. Pair the phone and PC in Bluetooth settings.\n2. In Murmur Mic, choose this PC and enable the link.\n3. Connect here. Record on the phone or use Ctrl+Win.\n\nClosing this panel leaves the link available. Quitting Murmur ends it.',wraplength=535,justify='left').pack(anchor='w',pady=(15,0))
+        ttk.Label(body,text='1. Pair the phone and PC in Bluetooth settings.\n2. In Murmur Mic, choose this PC and tap Connect.\n3. Connect here. Record on the phone or use Ctrl+Win.\n\nClosing this panel leaves the link available. Quitting Murmur ends it.',wraplength=535,justify='left').pack(anchor='w',pady=(15,0))
         self.web_button = ttk.Button(body,text='iPhone, iPad or other browser over Wi-Fi…',command=self.browser_setup)
         self.web_button.pack(anchor='w',pady=(14,0))
+        self.lab_button = ttk.Button(body,text='Connect Lab + share history',command=lambda:self.connect(lab=True))
+        self.lab_button.pack(anchor='w',pady=(12,0))
+        ttk.Label(body,text='Murmur Lab can read retained transcripts and saved prompts on this PC until you disconnect. Only use it on your own paired phone.',wraplength=545).pack(anchor='w',pady=(4,0))
         self.refresh()
         w.protocol('WM_DELETE_WINDOW',w.withdraw)
         w.after(200,self.tick)
@@ -57,7 +60,7 @@ class PhoneWindow:
     def available(self):
         return not (self.app.recording or self.app.pending or getattr(self.app,'_capture_starting',False) or getattr(self.app,'_preparing',None) or getattr(self.app,'chord_arming',None))
 
-    def connect(self):
+    def connect(self,lab=False):
         if not self.available():
             self.app.phone._status('Finish the current dictation before changing microphone.')
             return
@@ -65,9 +68,9 @@ class PhoneWindow:
         if not 0 <= index < len(self.devices) or self.connecting:
             return
         address = self.devices[index]['address']
-        self.start_connection(address)
+        self.start_connection(address,lab=lab)
 
-    def start_connection(self,address,browser=None):
+    def start_connection(self,address,browser=None,lab=False):
         if self.connecting or self.app.phone.connected or not self.available():
             self.app.phone._status('Finish dictation and disconnect the other phone first.')
             return
@@ -78,7 +81,7 @@ class PhoneWindow:
         def work():
             try:
                 self.app.phone.connect(address,(lambda:browser) if browser else None,
-                                       cancelled=lambda:generation != self.connection_generation)
+                                       cancelled=lambda:generation != self.connection_generation,lab=lab)
                 if generation == self.connection_generation:
                     self.result = (True,'' if browser else address)
             except Exception as exc:
@@ -235,7 +238,9 @@ class PhoneWindow:
                         self.app.ctl.release()
             else:
                 self.app.phone._status(value)
-        self.state.set(self.app.phone.status)
+        prefix = 'Lab · History shared  /  ' if self.app.phone.lab else ''
+        self.state.set(prefix+self.app.phone.status)
+        self.lab_button.configure(state='normal' if self.devices and not self.connecting and not self.app.phone.connected else 'disabled')
         self.web_button.configure(state='disabled' if self.connecting or self.app.phone.connected else 'normal')
         self.connect_button.configure(state='normal' if self.devices and not self.connecting and not self.app.phone.connected else 'disabled')
         self.disconnect_button.configure(state='normal' if self.cfg.get('phone_enabled') or self.connecting or self.app.phone.connected else 'disabled')
