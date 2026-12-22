@@ -43,7 +43,7 @@ TABLE = {False: dict(stroke_layer="#ebebeb", stroke_ctl="#e7e7e7", divider_layer
                      danger_text="#c13c3b", on_primary="#ffffff", on_danger="#ffffff"),
          True: dict(stroke_layer="#2c2c2c", stroke_ctl="#3d3d3d", divider_layer="#2a2a2a", divider_card="#313131",
                     sub_layer="#2b2b2b", sub_base="#212121", hov_layer="#262626", hov_base="#1d1d1d",
-                    stroke_edge="#222222", stroke_top="#434343", stroke_field="#999999", stroke_strong="#606060",
+                    stroke_edge="#3d3d3d", stroke_top="#434343", stroke_field="#999999", stroke_strong="#606060",
                     disabled="#6e6e6e", card_inset="#2d2d2d", ring="#3c9d4b", primary="#208634",
                     primary_hover="#329442", tint="#223324", tint_hover="#243b27", danger="#d15c56",
                     danger_text="#f07f77", on_primary="#ffffff", on_danger="#1c1c1c")}
@@ -156,10 +156,39 @@ for theme in ("light", "dark"):
     # the thumb paints 4 px: clam's 1 px `bordercolor` strip either side is inside `arrowsize`
     assert win.ssb.winfo_reqwidth() == win.px(W.SP[0]) + 2, "the scroll thumb is 4 px + clam's strips"
 
-    # --- 6. keycaps: a word's cap is its mono9 width + 6 a side, a glyph's a 20 px square; the
-    # image is the raised key - `ctl` with the elevation edge along its bottom between the arcs
-    # (the lip) and, in dark, the lit top; caps are decorative and every one is registered
     at = lambda img, x, y: tuple(int(v) for v in root.tk.splitlist(root.tk.call(img, "get", x, y)))
+    # A dark bottom edge must remain visible against the card. Focus extends all
+    # the way around the control, including the bottom row and both corner arcs.
+    assert W.contrast(pal["stroke_edge"], pal["card"]) >= 1.3
+    key = win.b_rm
+    win.kbd = True
+    key._ring(True)
+    assert at(key.f.cget("image"), key.w // 2, key.h - 1) == W.rgb(pal["ring"])
+    key._ring(False)
+    field = win.e_lang.master
+    field.paint("focus")
+    image = field.cget("image")
+    y = field.winfo_height() - 1
+    radius = win.px(W.R_CTL)
+    for x in (radius - 1, field.winfo_width() - radius):
+        assert at(image, x, y) == W.rgb(pal["ring"]), (theme, x)
+    assert at(image, field.winfo_width() - 1, y) == W.rgb(field["bg"])
+    assert win.e_lang.winfo_y() + win.e_lang.winfo_height() <= field.winfo_height() - win.px(2)
+    field.paint()
+    # Tab reaches the last setting even when the viewport starts at the top.
+    win.go("settings")
+    win.sc.yview_moveto(0)
+    win.e_lang.focus_force()
+    root.update()
+    win._tab(False)
+    root.update()
+    assert win.win.focus_get() is win.e_days
+    top = win.e_days.master.winfo_rooty() - win.sc.winfo_rooty()
+    assert 0 <= top and top + win.e_days.master.winfo_height() <= win.sc.winfo_height()
+    win.go("promptify")
+    root.update()
+    # --- 6. keycaps: a word's cap is its mono9 width + 6 a side, a glyph's a 20 px square; the
+    # image is the raised key with a lit top in dark. Decorative caps are registered.
     cap, one = win.kbd_img("Ctrl"), win.kbd_img("1")
     assert cap.width() == win.mf["mono9"].measure("Ctrl") + 2 * win.px(6) and cap.height() == win.px(W.H_KBD)
     assert one.width() == one.height() == win.px(W.H_KBD)

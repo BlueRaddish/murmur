@@ -144,9 +144,9 @@ def palette(accent_hex: str, dark: bool) -> dict:
     p["sub_hover"] = lambda g: mix(g, over, a("subtle_hover"))     # hover on rows, nav, text buttons
     p["stroke"] = lambda g: mix(g, over, a("stroke"))              # a card's or control's outline
     p["divider"] = lambda g: mix(g, over, a("divider"))            # inset rules
-    # the elevation edge of a raised control: a darkened bottom line in both themes (black 25 %
-    # over `ctl` in dark), a lit top line in dark only
-    p["stroke_edge"] = mix(p["ctl"], "#000000", .25) if dark else mix(p["ctl"], over, a("stroke_edge"))
+    # A dark shadow disappears against dark cards. Continue the side stroke there
+    # and let the lit top convey the elevation.
+    p["stroke_edge"] = p["stroke"](p["ctl"]) if dark else mix(p["ctl"], over, a("stroke_edge"))
     p["stroke_top"] = mix(p["ctl"], over, a("stroke_top")) if dark else None
     p["stroke_field"] = mix(p["layer"], over, a("stroke_field"))   # a field's underline at rest
     p["stroke_strong"] = mix(p["layer"], over, a("stroke_strong"))  # scroll thumb, slider track
@@ -404,16 +404,25 @@ def pill_png(w: int, h: int, track: str, knob: str, on: bool, outline: str = Non
     return _png(im)
 
 
-def _edges(dr, x0: int, y0: int, x1: int, y1: int, r: int, bottom: str = None,
-           top: str = None) -> None:
-    """The Fluent elevation border on a rounded box already drawn at SS: a 1 logical px line
-    along the very bottom row (`bottom`) and/or the top row (`top`), BETWEEN the corner arcs -
-    it replaces the outline's straight run there and the arcs keep the outline's colour.
-    x0..x1 / y0..y1 are the box's inclusive pixel bounds, r its radius, all in SS px."""
-    if bottom:
-        dr.rectangle([x0 + r, y1 - SS + 1, x1 - r, y1], fill=bottom)
-    if top:
-        dr.rectangle([x0 + r, y0, x1 - r, y0 + SS - 1], fill=top)
+def _edges(im, box, r: int, bottom: str, top: str = None, thickness: int = 1) -> None:
+    """Blend a raised edge or underline around the corners into the side stroke.
+    Paint only the original rounded outline, in supersampled coordinates."""
+    from PIL import Image, ImageDraw, ImageChops
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0 + 1, y1 - y0 + 1
+    width = thickness * SS
+    mask = Image.new("L", (w, h))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=r, outline=255, width=width)
+    # Full colour along the straight part, fading out at each vertical tangent.
+    depth = max(width, min(r, h // 2))
+    fade = Image.new("L", (1, depth))
+    fade.putdata([round(255 * min(1, (depth - i) / (depth - width + 1))) for i in range(depth)])
+    fade = fade.resize((w, depth))
+    for colour, y, ramp in ((bottom, h - depth, fade.transpose(Image.Transpose.FLIP_TOP_BOTTOM)),
+                            (top, 0, fade)):
+        if colour:
+            strip = mask.crop((0, y, w, y + depth))
+            im.paste(colour, (x0, y0 + y, x1 + 1, y0 + y + depth), ImageChops.multiply(strip, ramp))
 
 
 def rr_png(w: int, h: int, r: int, fill: str, border: str = None, border_w: int = 1,
@@ -433,10 +442,9 @@ def rr_png(w: int, h: int, r: int, fill: str, border: str = None, border_w: int 
     dr = ImageDraw.Draw(im)
     dr.rounded_rectangle([0, 0, w * SS - 1, h * SS - 1], radius=r * SS, fill=fill,
                          outline=border, width=int(border_w * SS) if border else 0)
-    if edge:
-        _edges(dr, 0, 0, w * SS - 1, h * SS - 1, r * SS, *edge)
-    if under:
-        dr.rectangle([r * SS, (h - under[1]) * SS, (w - r) * SS - 1, h * SS - 1], fill=under[0])
+    if edge or under:
+        bottom, top = edge or (under[0], None)
+        _edges(im, (0, 0, w * SS - 1, h * SS - 1), r * SS, bottom, top, under[1] if under else 1)
     if bar:
         x, bw, bh, br, col = bar
         y = (h - bh) * SS / 2
@@ -485,7 +493,7 @@ def segment_png(widths: tuple, h: int, r: int, i: int, fills: tuple, ground: str
             ri = max(0, r - inset) * SS
             if isinstance(cell, tuple):
                 dr.rounded_rectangle(box, radius=ri, fill=cell[0], outline=cell[1], width=SS)
-                _edges(dr, *box, ri, cell[2], cell[3])
+                _edges(im, box, ri, cell[2], cell[3])
             else:
                 dr.rounded_rectangle(box, radius=ri, fill=cell)
     x0 = sum(widths[:i])
@@ -644,7 +652,7 @@ class _Btn:
                     "blend": (mix(self.fill, self.hov, .5), self.hov_fg),   # the hover's first frame
                     "down": (self.down, self.hov_fg)}[self.state]
         border, bw, inner = self.outline, 1, None
-        edge = None if self.state == "down" else self.edge     # pressed: the edge goes, the sink
+        edge = None if self.state == "down" or self.ring else self.edge
         if not self.on:
             fade = lambda c: mix(c, self.ground, .45) if c else c
             fill, fg, border = fade(fill), fade(fg), fade(border)
@@ -1933,8 +1941,23 @@ class AppWindow:
                 return None
             if self._in_shown(nxt):
                 nxt.focus_set()
+                self._reveal_control(nxt)
                 return "break"
         return None
+
+    def _reveal_control(self, widget) -> None:
+        """Keep the focused control and its outline clear of a scrolling pane's footer."""
+        parent = widget.master
+        while parent and parent is not self.win:
+            if getattr(parent, "body_canvas", False):
+                y = widget.winfo_rooty() - parent.winfo_rooty()
+                pad = self.px(SP[1])
+                bottom = y + widget.winfo_height() + pad
+                shift = y - pad if y < pad else max(0, bottom - parent.winfo_height())
+                if shift:
+                    parent.yview_scroll(shift, "units")   # body canvases use one pixel per unit
+                break
+            parent = parent.master
 
     # --- history view ------------------------------------------------------------------------
     def _build_history(self, f) -> None:
@@ -2680,8 +2703,10 @@ class AppWindow:
                                       "error": (p["danger"], self.px(2))}[state]))
         box.paint, box.fill = paint, fill
         x = self.px(SP[1]) + self.px(ICON) + self.px(SP[1]) if icon else r
-        box.slot = lambda child: child.place(x=x, y=1, relwidth=1.0, width=-(x + r),
-                                             relheight=1.0, height=-2)
+        # Leave the full focus underline visible below the native child.
+        inset = self.px(2)
+        box.slot = lambda child: child.place(x=x, y=inset, relwidth=1.0, width=-(x + r),
+                                             relheight=1.0, height=-2 * inset)
         paint()
         return box
 
@@ -3231,6 +3256,7 @@ class AppWindow:
         Returns (canvas, scrollbar, the frame to fill) - the frame has the body's 7/16 padding."""
         p, g = self.pal, self.px(SP[0])
         c = tk.Canvas(box, bg=p["layer"], highlightthickness=0, yscrollincrement=1, bd=0, width=1, height=1)
+        c.body_canvas = True
         c.pack(side="left", fill="both", expand=True)
         # the thumb's column: the outer 4 px of the pane's 16 px right padding, OVER the canvas
         # (a sibling placed on top of it), so the canvas never changes width when the thumb
