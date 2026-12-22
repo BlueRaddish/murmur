@@ -31,7 +31,7 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.4.3 starts in dark mode. Tap the sun or moon at the top right
+Murmur Mic 0.4.4 starts in dark mode. Tap the sun or moon at the top right
 to switch between light and dark, even while recording. Android saves the
 preference separately for Mic and Lab. The browser remembers the choice at
 the same address when local storage is available. A new pairing port may
@@ -86,7 +86,8 @@ one line. Longer previews end in an ellipsis. Scroll to load older entries.
   replaces the Windows clipboard, just like ordinary dictation.
 - Tap the circular return arrow at the bottom right to press Enter on your
   PC without leaving History. It stays in reach as you scroll or read an
-  entry. If you tap immediately after selecting a transcript, Enter waits
+  entry. Android leaves at least 28 dp above the navigation bar.
+  If you tap immediately after selecting a transcript, Enter waits
   up to 1.5 seconds for the PC to confirm the paste. Closing History,
   losing focus or a failed paste cancels that pending Enter.
 - Double-tap to read the full transcript without pasting. You can also
