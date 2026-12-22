@@ -3,6 +3,7 @@ package io.github.blueraddish.murmurmic;
 import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
@@ -16,8 +17,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
-import java.text.DateFormat;
 import java.util.*;
 import org.json.*;
 
@@ -27,7 +28,7 @@ public final class HistoryActivity extends Activity {
     private final ArrayList<JSONObject> rows=new ArrayList<>();
     private LinearLayout root,body;
     private TextView title,notice;
-    private Button refresh,moreButton,openButton;
+    private Button openButton;
     private ListView list;
     private BaseAdapter adapter;
     private int ink,muted,paper,accent,soft,onAccent;
@@ -71,11 +72,6 @@ public final class HistoryActivity extends Activity {
         title=label("History",23,ink,true);
         title.setPadding(dp(12),0,dp(4),0);
         head.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        refresh=button("Refresh",false,v->{
-            if(samples) disconnected("Connect to your PC");
-            else load();
-        });
-        head.addView(refresh);
         root.addView(head,row(0));
         notice=label("",14,muted,false);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -116,18 +112,9 @@ public final class HistoryActivity extends Activity {
         b.setPadding(dp(14),dp(10),dp(14),dp(10)); b.setOnClickListener(listener);
         return b;
     }
-    private String date(JSONObject item) {
-        Date d=new Date((long)(item.optDouble("t",0)*1000));
-        return DateFormat.getDateInstance(DateFormat.MEDIUM).format(d)+"   ·   "+
-                android.text.format.DateFormat.getTimeFormat(this).format(d);
-    }
     private void info(String message) {
         notice.setText(message);
         notice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
-    }
-    private String listHint() {
-        if(samples) return "Sample history  ·  Offline preview";
-        return MicService.canPaste?"Tap to paste on your PC. Double-tap to read.":"Tap a transcript to read it.";
     }
     private void cancelTap() {
         main.removeCallbacks(paste);
@@ -161,8 +148,14 @@ public final class HistoryActivity extends Activity {
         String id=entry.optString("id");
         boolean twice=id.equals(secondTap) || id.equals(pendingTap);
         cancelTap();
-        if(details || request!=null || isFinishing() || !hasWindowFocus() || scrolling
+        if(details || isFinishing() || !hasWindowFocus() || scrolling
                 || MicService.recording || !rows.contains(entry)) return;
+        if(request!=null) {
+            // A background page can be retried after the user's explicit action.
+            if(!"list".equals(action)) return;
+            cancel();
+            more=true;
+        }
         if(samples) showDetail(entry);
         else if(read || twice || !MicService.canPaste) query("detail",id);
         else {
@@ -182,14 +175,12 @@ public final class HistoryActivity extends Activity {
         selected=null; link=null; samples=false; details=false; more=false;
         scrolling=false; transcript=null; firstChunk=null;
         firstRow=rowTop=nextOffset=0;
-        title.setText("History"); refresh.setText("Refresh"); refresh.setEnabled(true);
-        refresh.setVisibility(View.VISIBLE);
+        title.setText("History");
     }
     private void disconnected(String message) {
         reset();
         info("");
         boolean connected=MicService.libraryLink()!=null;
-        refresh.setText(connected?"Show history":"Check link");
         ScrollView scroll=new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout empty=column(); empty.setGravity(Gravity.CENTER_VERTICAL);
@@ -200,7 +191,7 @@ public final class HistoryActivity extends Activity {
                 (BuildConfig.LAB?"Choose Connect Lab + share history.":
                  "Check Share transcription history and choose Connect & use phone.");
         empty.addView(label(connected?"Tap Show history to load your PC’s recent transcriptions again.":help,16,muted,false),row(12));
-        empty.addView(button("Back to recorder",true,v->finish()),row(26));
+        empty.addView(button(connected?"Show history":"Check link",true,v->load()),row(26));
         if(BuildConfig.LAB && !connected) empty.addView(button("Preview sample history",false,v->preview()),row(10));
         scroll.addView(empty);
         body.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
@@ -216,15 +207,13 @@ public final class HistoryActivity extends Activity {
     }
     private void showList() {
         boolean restore=details;
-        details=false; openButton=null;
-        title.setText("History");
-        refresh.setVisibility(View.VISIBLE);
-        refresh.setText(samples?"Exit preview":"Refresh");
+        details=false; scrolling=false; openButton=null;
+        title.setText(samples?"Sample history":"History");
         body.removeAllViews();
-        info(listHint());
+        info("");
         if(list==null) {
             list=new ListView(this);
-            list.setDivider(null); list.setDividerHeight(dp(10)); list.setPadding(0,dp(14),0,dp(8));
+            list.setDivider(null); list.setPadding(0,dp(12),0,dp(8));
             list.setClipToPadding(false); list.setSaveEnabled(false);
             list.setItemsCanFocus(true);
             list.setOnScrollListener(new AbsListView.OnScrollListener() {
@@ -234,45 +223,42 @@ public final class HistoryActivity extends Activity {
                     if(scrolling) cancelTap();
                 }
             });
-            moreButton=button("Load earlier",false,v->query("list",null));
-            LinearLayout footer=column(); footer.addView(moreButton,row(4));
-            list.addFooterView(footer,null,false);
             adapter=new BaseAdapter() {
                 public int getCount() { return rows.size(); }
                 public JSONObject getItem(int index) { return rows.get(index); }
                 public long getItemId(int index) { return index; }
                 public View getView(int index,View old,ViewGroup parent) {
-                    LinearLayout card=(LinearLayout)old;
-                    if(card==null) {
-                        card=column(); card.setBackground(surface(paper));
-                        card.setPadding(dp(16),dp(8),dp(16),dp(16));
-                        LinearLayout line=new LinearLayout(HistoryActivity.this);
-                        line.setGravity(Gravity.CENTER_VERTICAL);
-                        line.addView(label("",13,muted,false),new LinearLayout.LayoutParams(0,-2,1));
-                        Button read=button("Read",false,v->choose((JSONObject)v.getTag(),true));
-                        read.setTextSize(14); read.setPadding(dp(12),0,dp(12),0);
-                        line.addView(read);
-                        card.addView(line,row(0));
-                        TextView excerpt=label("",17,ink,false);
-                        excerpt.setMaxLines(3); excerpt.setEllipsize(TextUtils.TruncateAt.END);
-                        card.addView(excerpt,row(6));
-                        if(BuildConfig.LAB) card.addView(label("✦  Promptify draft",13,accent,true),row(10));
-                        card.setOnClickListener(v->choose((JSONObject)v.getTag(),false));
+                    TextView line=(TextView)old;
+                    if(line==null) {
+                        line=label("",17,ink,false);
+                        line.setSingleLine(true);
+                        line.setEllipsize(TextUtils.TruncateAt.END);
+                        line.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+                        line.setMinHeight(dp(48));
+                        line.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2876b698),
+                                null,new ColorDrawable(0xffffffff)));
+                        line.setOnClickListener(v->choose((JSONObject)v.getTag(),false));
+                        line.setOnLongClickListener(v->{ choose((JSONObject)v.getTag(),true); return true; });
+                        line.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                            @Override public void onInitializeAccessibilityNodeInfo(View v,AccessibilityNodeInfo node) {
+                                super.onInitializeAccessibilityNodeInfo(v,node);
+                                if(!samples && MicService.canPaste) {
+                                    node.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                                            AccessibilityNodeInfo.ACTION_CLICK,"Paste on PC"));
+                                    node.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                                            AccessibilityNodeInfo.ACTION_LONG_CLICK,"Read full transcript"));
+                                }
+                            }
+                        });
                     }
                     JSONObject entry=getItem(index);
-                    card.setTag(entry);
-                    LinearLayout line=(LinearLayout)card.getChildAt(0);
-                    ((TextView)line.getChildAt(0)).setText(date(entry));
-                    line.getChildAt(1).setTag(entry);
-                    line.getChildAt(1).setContentDescription("Read full transcript, "+date(entry));
-                    ((TextView)card.getChildAt(1)).setText(entry.optString("text"));
-                    if(BuildConfig.LAB) card.getChildAt(2).setVisibility(entry.optBoolean("drafted")?View.VISIBLE:View.GONE);
-                    return card;
+                    line.setTag(entry);
+                    line.setText(entry.optString("text"));
+                    return line;
                 }
             };
             list.setAdapter(adapter);
         }
-        moreButton.setVisibility(more?View.VISIBLE:View.GONE);
         body.addView(list,new LinearLayout.LayoutParams(-1,-1));
         if(restore) list.setSelectionFromTop(firstRow,rowTop);
     }
@@ -281,9 +267,8 @@ public final class HistoryActivity extends Activity {
         rowTop=list.getChildCount()==0?0:list.getChildAt(0).getTop()-list.getPaddingTop();
         details=true; selected=item.optString("id");
         body.removeAllViews();
-        title.setText("Transcript");
-        refresh.setVisibility(View.GONE);
-        info((samples?"Sample  ·  ":"")+date(item));
+        title.setText(samples?"Sample transcript":"Transcript");
+        info("");
         ScrollView scroll=new ScrollView(this);
         LinearLayout content=column();
         content.addView(label(item.optString("text"),18,ink,false),row(18));
@@ -306,7 +291,6 @@ public final class HistoryActivity extends Activity {
             openButton=button("Open Promptify on PC",true,v->query("open",selected));
             body.addView(openButton,row(10));
         }
-        body.addView(button("Back to history",false,v->onBackPressed()),row(8));
     }
 
     private void query(String kind,String id) {
@@ -332,14 +316,11 @@ public final class HistoryActivity extends Activity {
         if(!service.queryLibrary(link,request,kind,offset,id)) {
             disconnected("Reconnect to your PC"); return;
         }
-        info("open".equals(kind)?"Opening Promptify on your PC…":
-                "paste".equals(kind)?"Pasting on your PC…":"Loading from your PC…");
-        refresh.setEnabled(false); moreButton.setEnabled(false);
+        if(rows.isEmpty()) info("Loading from your PC…");
         if(openButton!=null) openButton.setEnabled(false);
     }
     private void finishQuery(String message) {
         cancel();
-        refresh.setEnabled(true); moreButton.setEnabled(true);
         if(openButton!=null) openButton.setEnabled(true);
         info(message);
     }
@@ -350,7 +331,7 @@ public final class HistoryActivity extends Activity {
         if(reply.has("next") && !reply.isNull("next")) {
             int next=reply.optInt("next",-1);
             if(next<=detailOffset || part.isEmpty()) {
-                info("Could not load the full transcript. Tap Read to try again.");
+                info("Could not load the full transcript. Please try again.");
                 return;
             }
             query("detail",selected,next);
@@ -360,7 +341,7 @@ public final class HistoryActivity extends Activity {
             firstChunk.put("text",transcript.toString());
             showDetail(firstChunk);
         } catch(JSONException malformed) {
-            info("Could not read this transcript. Try refreshing history.");
+            info("Could not read this transcript. Please try again.");
         } finally {
             firstChunk=null;
             transcript=null;
@@ -372,7 +353,7 @@ public final class HistoryActivity extends Activity {
         if(!reply.optString("error").isEmpty()) { info(reply.optString("error")); return; }
         if("list".equals(action)) {
             JSONArray entries=reply.optJSONArray("items");
-            if(entries==null) { info("Could not read history. Tap Refresh to retry."); return; }
+            if(entries==null) { info("Could not read history. Reopen history to retry."); return; }
             HashSet<String> ids=new HashSet<>();
             for(JSONObject item:rows) ids.add(item.optString("id"));
             for(int i=0;i<entries.length();i++) {
@@ -381,15 +362,15 @@ public final class HistoryActivity extends Activity {
             }
             nextOffset+=entries.length();
             more=entries.length()>0 && reply.optBoolean("more");
-            moreButton.setVisibility(more?View.VISIBLE:View.GONE);
             adapter.notifyDataSetChanged();
-            info(rows.isEmpty()?"No recent transcriptions. Record on your PC or phone, then tap Refresh.":listHint());
+            if(rows.isEmpty()) info("No recent transcriptions.");
         } else if(!selected.equals(reply.optString("id"))) {
-            info("This entry changed. Refresh history and try again.");
+            info("This entry changed. Reopen history to try again.");
         } else if("detail".equals(action)) receiveDetail(reply);
-        else if("paste".equals(action)) info(reply.optBoolean("pasted")?
-                "Pasted on your PC.":"Could not paste. Focus a text field on your PC and try again.");
-        else info(reply.optBoolean("opened")?"Promptify opened on your PC.":"Could not open Promptify. Try again.");
+        else if("paste".equals(action)) {
+            if(reply.optBoolean("pasted")) Toast.makeText(this,"Pasted on your PC.",Toast.LENGTH_SHORT).show();
+            else info("Could not paste. Focus a text field on your PC and try again.");
+        } else info(reply.optBoolean("opened")?"Promptify opened on your PC.":"Could not open Promptify. Try again.");
     }
     private final Runnable poll=new Runnable() {
         @Override public void run() {
@@ -403,6 +384,11 @@ public final class HistoryActivity extends Activity {
                     else if(SystemClock.elapsedRealtime()>=deadline)
                         finishQuery("paste".equals(action)?"No confirmation. Check the PC before pasting again.":
                                 "Your PC didn’t respond. Check Murmur and try again.");
+                } else if(more && !details && pendingTap==null && secondTap==null && hasWindowFocus()
+                        && list.getChildCount()>0 && list.getLastVisiblePosition()>=rows.size()-4) {
+                    // Request once near the end, including when a page fits on a tall screen.
+                    more=false;
+                    query("list",null);
                 }
             }
             main.postDelayed(this,request==null?150:40);
@@ -424,7 +410,7 @@ public final class HistoryActivity extends Activity {
     }
     @Override public void onBackPressed() {
         cancelTap();
-        if(details) { cancel(); refresh.setEnabled(true); moreButton.setEnabled(true); showList(); }
+        if(details) { cancel(); showList(); }
         else if(samples) disconnected("Connect to your PC");
         else super.onBackPressed();
     }
@@ -442,14 +428,13 @@ public final class HistoryActivity extends Activity {
             {"Remember to check the microphone after switching headphones."},
             {"List three ways to organize the reading notes by topic instead of by date."}
         };
-        long now=System.currentTimeMillis()/1000;
         try {
             for(int i=0;i<examples.length;i++) {
                 String[] example=examples[i];
                 JSONArray prompts=new JSONArray();
                 if(example.length>1) prompts.put(example[1]);
-                rows.add(new JSONObject().put("id","sample"+i).put("t",now-300-i*12600L)
-                        .put("text",example[0]).put("drafted",example.length>1).put("prompts",prompts));
+                rows.add(new JSONObject().put("id","sample"+i)
+                        .put("text",example[0]).put("prompts",prompts));
             }
         } catch(JSONException impossible) { throw new AssertionError(impossible); }
         showList();
