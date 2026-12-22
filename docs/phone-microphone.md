@@ -7,19 +7,27 @@ audio driver is involved. The phone's built-in mic is explicitly requested;
 unavailable or changed routes fail rather than silently selecting a headset.
 
 The primary loop is pair in OS settings → choose the approved PC in Murmur Mic
-and enable its link → select the phone in Murmur's Phone microphone panel and
-connect → tap Record / Stop on the phone, or use the existing PC gestures →
+and enable its link → click its row under Devices → External connections →
+Companion app → tap Record / Stop on the phone, or use the existing PC gestures →
 audio is decoded by Murmur and typed into the focused PC app. Confirm focus in
 the intended PC app before dictating. Phone recording has the same transcription
 and streaming behavior as local capture. The PC reports transcription state to
 the phone; a returned completion means transcription completed, not that an
 external application accepted a paste.
 
-The desktop panel is reachable from the tray and Settings → Listening → Phone
-microphone. Connect & use phone changes input only after a successful handshake and
-while no dictation is pending. Use PC microphone cancels a pending connection
-and explicitly restores the existing local device. Closing the panel keeps the
-link; quitting Murmur ends it. A lost link cancels the active take and releases
+## External connections
+
+On Windows, open **Devices** (Ctrl+5) or the tray’s **External connections**
+shortcut. The same pane shows phone names, Bluetooth status and the action for
+each device. Click a paired row or tab to Connect and press Enter. A nearby
+phone may still need you to open Murmur Mic and tap Connect on the phone.
+Use **Pair in Windows** for first-time pairing, then Refresh. Look under
+**More options** for Wi-Fi, Lab and the Windows pairing shortcut.
+
+The recorder switches after the handshake while capture is idle. Cancel
+stops a pending connection. Use PC microphone restores local capture.
+Leaving the pane revokes an unused QR link and clears pending sharing consent.
+A connected phone stays connected until you disconnect or quit Murmur. A lost link cancels the active take and releases
 the capture lease. Already committed streaming text cannot be retracted.
 
 The phone uses a user-started foreground service with a persistent notification.
@@ -63,7 +71,7 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Manual Enter and History
 
-Windows 1.5.3 supports these controls in Mic, Lab and the browser. Focus the
+Windows 1.6.0 supports these controls in Mic, Lab and the browser. Focus the
 intended PC field before using them. The circular return arrow presses **Enter**
 once between takes. As recording starts, the arrow fades and its circle
 slides into **Stop & transcribe**. The entire row stops recording immediately,
@@ -73,8 +81,8 @@ the last text to appear, then tap Enter. Nothing sends Enter automatically.
 The PC declines Enter while processing, when Murmur itself has focus or when
 a modifier is held. Check the focused field if a tap is unconfirmed.
 
-To browse recent transcripts, check **Share transcription history for this
-connection** in Phone microphone before connecting or creating a browser QR
+To browse recent transcripts, enable **Share transcription history**
+in Devices before connecting or creating a browser QR
 code. For an existing link choose **Use PC microphone** first, then reconnect.
 The command-line equivalent for a paired device is
 `--connect-phone PAIRED_ADDRESS --share-phone-history`. Sharing ends on disconnect.
@@ -107,14 +115,14 @@ The preview uses examples built into the app.
 
 1. To use actual PC history, choose **Use PC microphone** in the PC setup
    panel to end the regular link. Select your PC in Lab and tap **Connect**.
-2. On the PC select your paired phone and choose **Connect Lab + share history**.
+2. On the PC choose **Devices → More options → Open Lab**. Choose **Connect and share** beside the paired phone.
 3. Open History on the phone. Double-tap an entry to read it and any saved
    Promptify drafts. Scroll the list to fetch earlier entries. Long entries may
    load in several parts. Very long saved prompts may be shortened and are marked.
 4. **Open Promptify on PC** selects the entry on the desktop. Starting a new
    draft still takes a separate action on the PC.
 5. To return, choose **Use PC microphone**, connect in Murmur Mic, then
-   choose **Connect & use phone** on the PC.
+   click the phone in **Devices** on the PC.
 
 Lab uses a separate Bluetooth service ending in `45f2` and an explicit Lab
 handshake. Lab shares history on connection and is the only client with
@@ -126,7 +134,7 @@ when leaving History.
 
 Use this optional preview on a trusted local network that allows connections
 between the devices. No account or public server is required. On this PC,
-open Phone microphone and choose **iPhone, iPad or other browser over Wi-Fi**.
+open **Devices → More options → Set up Wi-Fi**.
 Select the PC address reachable from the phone. Avoid virtual adapter addresses.
 
 1. Choose **Save public certificate**. Transfer only the exported .cer through
@@ -188,10 +196,21 @@ take started just before the setup panel refreshes.
 No microphone audio is persisted by the companion itself.
 
 `SOCKADDR_BTH` is packed to30bytes as required by Microsoft's `ws2bth.h`.
-Device enumeration uses BluetoothApis without active discovery or automatic
-pairing. Empty lists instruct the user to pair in settings.
+The Devices pane queries the Windows Bluetooth cache first and then runs a
+short inquiry in a worker. Nearby means connected to Bluetooth or seen in the
+last 30 seconds. Only authenticated devices offer Connect. Pairing stays under
+Windows control. A phone outside discovery mode may appear only after pairing.
+The CLI still checks the authenticated list without running an inquiry.
 
 ## Build and verification
+
+On an inactive Windows desktop, run `python tests/test_phone_discovery.py`
+and `python tests/test_phone_window.py` (optionally pass a PNG path). Check
+Ctrl+5, a failed connection followed by a retry, Lab sharing, switch back to
+local capture, QR cancellation, and narrowing and reopening the pane. The
+window harness uses simulated phones and a real loopback QR listener.
+Use `python tests/test_ui_rules.py` and `python tests/test_window.py` for the
+shared control outlines, key bindings and settings layout.
 
 Check the Android meter with JDK 17 from the `android` folder. This exercises
 attack, a stationary tone, a pitch change, silence and unchanged PCM.

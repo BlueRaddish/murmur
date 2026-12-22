@@ -20,12 +20,14 @@ Run the three package tests and the desktop UI checks in test.sh before
 rebuilding the Windows app with build.ps1. The packaged app embeds the code
 and rubric at build time. It runs without access to the private repo.
 
-## Phone microphone (local preview)
+## External connections (local preview)
 
 The Android **Murmur Mic** companion sends its built-in microphone audio to
 Murmur over paired, encrypted Bluetooth. Transcription still runs on the PC.
 Pair the devices, choose the PC in the phone app and enable its link, then open
-**Settings → Listening → Phone microphone → Set up…** on the PC and connect.
+**Devices** (Ctrl+5) on the PC. In **External connections → Companion app**,
+click the paired phone to connect. The tray’s **External connections** shortcut
+opens this same view. Find browser Wi-Fi, Lab and pairing under **More options**.
 Record from the phone or use the existing Ctrl+Win gestures. **Use PC microphone**
 in the setup panel restores local capture.
 
