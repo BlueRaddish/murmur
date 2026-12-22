@@ -17,6 +17,7 @@ class Companion:
         self.started,self.ended = threading.Event(),threading.Event()
         self.start_sent = threading.Event()
         self.on_audio = lambda data: None
+        self.on_enter = None
         self.on_action = lambda action: None
         self.on_lost = lambda: None
         self.on_ready = lambda token: None
@@ -69,7 +70,7 @@ class Companion:
                 if generation != self.generation:
                     raise EOFError('Connection cancelled')
                 self.writer = Writer(stream)
-                self.writer.command('hello_ack',version=VERSION,**({'palette':self.palette} if self.palette else {}))
+                self.writer.command('hello_ack',version=VERSION,enter=self.on_enter is not None,**({'palette':self.palette} if self.palette else {}))
                 self.lab = lab
                 self.connected = True
             self._status('Phone connected · microphone off')
@@ -132,6 +133,17 @@ class Companion:
                             self.started.set()
                             self.ended.set()
                             threading.Thread(target=self.on_lost,daemon=True).start()
+                elif op == 'request_enter' and self.on_enter is not None:
+                    # Never queue a key for a later connection or a different take.
+                    with self.lock:
+                        if generation != self.generation or not self.connected:
+                            return
+                        writer = self.writer
+                        try:
+                            ok = bool(self.on_enter())
+                        except Exception:
+                            ok = False
+                    writer.command('enter_result',ok=ok)
                 elif op == 'library' and self.lab:
                     self.library.put_nowait((generation,msg))
                 elif op in ('request_start','request_stop'):

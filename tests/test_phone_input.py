@@ -88,7 +88,7 @@ class SocketPeer:
                     split=(len(self.pcm)//4)*2
                     for i in range(split,len(self.pcm),640): self.writer.send(PCM,token.bytes+self.pcm[i:i+640])
                     self.writer.command('ended',id=str(token))
-                elif op not in ('state','complete'): raise AssertionError(op)
+                elif op not in ('state','complete','enter_result'): raise AssertionError(op)
         except (EOFError,OSError):
             pass
         except Exception as exc:
@@ -113,6 +113,10 @@ def app_for(bridge):
     return app
 
 peer=SocketPeer(); bridge=Companion()
+keys=[]
+def enter():
+    return app._phone_enter()
+bridge.on_enter=enter
 bridge.set_palette(*murmur.phone_palette(dict(color='#AbC',color_busy='bad value',haze=True,secret='private')))
 bridge.connect('fixture',lambda:peer)
 eventually(lambda:peer.messages)
@@ -122,15 +126,28 @@ eventually(lambda:len(peer.messages)>1)
 palette=dict(record='#012345',busy='#6789ab',haze=False)
 assert peer.messages[1]==dict(op='ping',palette=palette)
 app=app_for(bridge)
+app.typist.phone_key=lambda:keys.append('enter') or True
+assert peer.messages[0]['enter'] is True
+def press(count,ok):
+    peer.writer.command('request_enter')
+    results=lambda:[m['ok'] for m in peer.messages if m['op']=='enter_result']
+    eventually(lambda:len(results())==count)
+    assert results()[-1] is ok
 try:
+    press(1,True)
     app.start(True); assert app.recording
     eventually(lambda:app.recorder.total==500)
     assert next(m for m in peer.messages if m['op']=='start')['palette']==palette
+    eventually(lambda:app.state=='persistent')
+    token=bridge.session
+    press(2,True)
+    assert app.recording and token==bridge.session and keys==['enter']*2
     peer.allow_end.clear()
     before=time.monotonic(); app.stop()
     assert time.monotonic()-before<.2,'Network stop blocked the caller / keyboard hook'
     assert not app.recording and app._remote_finishing
     app.start(True); assert not app.recording,'A new take overlapped tail draining'
+    assert not app._phone_enter()
     peer.allow_end.set(); eventually(lambda:app.pending==0)
     expected=np.arange(1000,dtype=np.int16).astype(np.float32)/32768
     assert len(app.audio_seen)==1 and np.array_equal(app.audio_seen[0],expected),'Stop lost tail PCM'
@@ -144,6 +161,7 @@ try:
     eventually(lambda:not app.recording and app.pending==0)
     assert not bridge.connected and len(app.texts)==2
     assert getattr(app.recorder,'_lease',None) is None,'Disconnect retained capture lease'
+    assert keys==['enter']*2, 'Unexpected automatic or delayed Enter'
     assert not peer.errors,peer.errors
 finally:
     bridge.close(); peer.close()

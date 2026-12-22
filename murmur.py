@@ -539,6 +539,12 @@ class Typist:
         except Exception:
             return False
 
+    def phone_key(self) -> bool:
+        if not ctypes.windll.user32.GetForegroundWindow() or self.foreground_is_ours() or self.modifiers_down():
+            return False
+        self.kb.tap(Key.enter)
+        return True
+
     def type(self, text: str) -> None:
         # the clipboard can be briefly locked by another app: retry rather than lose the text
         for attempt in range(8):
@@ -599,6 +605,7 @@ class Murmur:
         from phone_input import Companion
         self.phone = Companion()
         self.phone.set_palette(*phone_palette(cfg))
+        self.phone.on_enter = self._phone_enter
         self.phone.on_action = self._phone_action
         self.phone.on_lost = self._phone_lost
         self.phone.on_ready = self._phone_ready
@@ -876,6 +883,19 @@ class Murmur:
                     self._remote_finishing = False
                     self.pending -= 1
                     self._set("busy" if self.pending else "idle")
+
+    def _phone_enter(self):
+        # The reader holds the connection lock. Never wait for capture control
+        # or replay a key after a stop, a modifier release or a source switch.
+        if not self.ctl.acquire(blocking=False):
+            return False
+        try:
+            if (not self.cfg.get("phone_enabled") or self.pending or self._voice_active()
+                    or self.state not in ("idle", "persistent", "recording")):
+                return False
+            return self.typist.phone_key()
+        finally:
+            self.ctl.release()
 
     def _phone_action(self, action):
         if not self.cfg.get("phone_enabled"):
