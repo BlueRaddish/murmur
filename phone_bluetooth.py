@@ -1,5 +1,6 @@
 """Windows authenticated RFCOMM client; no COM-port driver or third-party package."""
 import ctypes as C
+from datetime import datetime
 from ctypes import wintypes as W
 import os
 import threading
@@ -54,13 +55,53 @@ def diagnose():
     stream.close()
     return {'radio':local_radio(),'paired_devices':paired_devices(),'rfcomm_socket':'created and closed','address_structure_bytes':C.sizeof(Address)}
 
+def _address(device):
+    return ':'.join(f'{device.address:012X}'[i:i+2] for i in range(0,12,2))
+
 def paired_devices():
+    return [{'name':d.name,'address':_address(d)} for d in _devices(False) if d.authenticated]
+
+def _nearby(device,now):
+    if device.connected:
+        return True
+    # Windows also returns cached records during an inquiry. A remembered
+    # phone with an old or missing local SYSTEMTIME may be nowhere near us.
+    year,month,_,day,hour,minute,second,_ = device.last_seen.parts
+    try:
+        seen = datetime(year,month,day,hour,minute,second)
+    except ValueError:
+        return False
+    return 0 <= (now-seen).total_seconds() <= 30
+
+def companion_devices(inquiry=False):
+    """List paired phones immediately or run a short inquiry on a worker."""
+    devices = _devices(inquiry)
+    now = datetime.now()
+    rows = []
+    for d in devices:
+        paired = bool(d.authenticated)
+        # Bluetooth Class of Device: phones, tablets and unclassified
+        # paired devices. Headphones and input peripherals cannot run Mic.
+        major = (d.device_class >> 8) & 31
+        phone = major == 2
+        tablet = (d.device_class & 0x1ffc) == 0x011c
+        unclassified = major in (0,31)
+        if not (phone or tablet or (paired and unclassified)):
+            continue
+        nearby = _nearby(d,now)
+        if paired or (inquiry and nearby):
+            rows.append({'name':d.name or 'Bluetooth device','address':_address(d),
+                         'paired':paired,'nearby':nearby})
+    return rows
+
+def _devices(inquiry):
     api = C.WinDLL('BluetoothApis',use_last_error=True)
     api.BluetoothFindFirstDevice.argtypes = [C.POINTER(Search),C.POINTER(Device)]
     api.BluetoothFindFirstDevice.restype = W.HANDLE
     api.BluetoothFindNextDevice.argtypes = [W.HANDLE,C.POINTER(Device)]
     api.BluetoothFindDeviceClose.argtypes = [W.HANDLE]
-    search = Search(C.sizeof(Search),True,True,False,True,False,0,None)
+    # Windows measures inquiry timeout in 1.28 second increments.
+    search = Search(C.sizeof(Search),True,True,inquiry,True,inquiry,3 if inquiry else 0,None)
     device = Device()
     device.size = C.sizeof(Device)
     handle = api.BluetoothFindFirstDevice(C.byref(search),C.byref(device))
@@ -72,8 +113,9 @@ def paired_devices():
     result = []
     try:
         while True:
-            if device.authenticated:
-                result.append({'name':device.name,'address':':'.join(f'{device.address:012X}'[i:i+2] for i in range(0,12,2))})
+            result.append(device)
+            device = Device()
+            device.size = C.sizeof(Device)
             if not api.BluetoothFindNextDevice(handle,C.byref(device)):
                 error = C.get_last_error()
                 if error not in (0,259):
