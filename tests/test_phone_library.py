@@ -62,6 +62,22 @@ with tempfile.TemporaryDirectory() as temp:
     wait(lambda:not link.connected)
     assert link.library.empty() and not opened
     peer.mobile.close()
+    peer=Fixture(False)
+    link.connect('regular',lambda:peer,share_history=True)
+    ack=control(read_frame(peer.mobile)[1])
+    assert ack['history'] and ack['paste'] and not link.lab
+    pasted=[]
+    def handle(msg):return reply(history,msg,paste=lambda text:pasted.append(text) or True)
+    row=exchange(action='list')['items'][0]
+    assert not row['drafted']
+    assert not exchange(action='detail',id=row['id'])['prompts']
+    assert exchange(action='open',id=row['id'])['error']
+    assert exchange(action='paste',id=row['id'],text='untrusted')['pasted']
+    assert pasted==[history.items[-1]['text']]
+    link.close()
+    assert not link.share_history
+    peer.mobile.close()
+    def handle(msg):return reply(history,msg,opened.append,lambda text:pasted.append(text) or True)
     peer=Fixture(True)
     link.connect('experimental',lambda:peer,lab=True)
     assert control(read_frame(peer.mobile)[1])['op']=='hello_ack'
@@ -79,6 +95,17 @@ with tempfile.TemporaryDirectory() as temp:
     history.items[-1]['draft']={'prompts':['🌍'*60000]*15}
     huge=exchange(action='detail',id=exchange(action='list')['items'][0]['id'])
     assert huge['truncated'] and len(json.dumps(huge))<MAX_FRAME
+    full=huge['text']
+    page=huge
+    while 'next' in page:
+        assert page['next']==len(full)
+        page=exchange(action='detail',id=huge['id'],offset=page['next'])
+        assert len(json.dumps(page))<MAX_FRAME and page['text']
+        full+=page['text']
+    assert full==history.items[-1]['text']
+    assert exchange(action='detail',id=huge['id'],offset=-1)['error']
+    assert exchange(action='paste',id=key)['error'] and len(pasted)==1
+    assert exchange(action='paste',id=huge['id'])['pasted'] and pasted[-1]==full
     peer.writer.command('library',request='stale',action='open',id=key)
     wait(lambda:not link.library.empty())
     link.close()

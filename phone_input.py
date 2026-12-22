@@ -22,7 +22,7 @@ class Companion:
         self.on_lost = lambda: None
         self.on_ready = lambda token: None
         self.on_status = lambda: None
-        self.lab = False
+        self.lab = self.share_history = False
         self.library = queue.Queue(maxsize=3)
         self.palette = None
 
@@ -37,7 +37,7 @@ class Companion:
         self.status = text
         self.on_status()
 
-    def connect(self,address,stream_factory=None,cancelled=None,lab=False):
+    def connect(self,address,stream_factory=None,cancelled=None,lab=False,share_history=False):
         from phone_bluetooth import BluetoothStream
         with self.lock:
             if cancelled and cancelled():
@@ -70,7 +70,10 @@ class Companion:
                 if generation != self.generation:
                     raise EOFError('Connection cancelled')
                 self.writer = Writer(stream)
-                self.writer.command('hello_ack',version=VERSION,enter=self.on_enter is not None,**({'palette':self.palette} if self.palette else {}))
+                self.share_history = lab or share_history
+                self.writer.command('hello_ack',version=VERSION,enter=self.on_enter is not None,
+                                    history=self.share_history,paste=self.share_history,
+                                    **({'palette':self.palette} if self.palette else {}))
                 self.lab = lab
                 self.connected = True
             self._status('Phone connected · microphone off')
@@ -144,7 +147,7 @@ class Companion:
                         except Exception:
                             ok = False
                     writer.command('enter_result',ok=ok)
-                elif op == 'library' and self.lab:
+                elif op == 'library' and self.share_history:
                     self.library.put_nowait((generation,msg))
                 elif op in ('request_start','request_stop'):
                     threading.Thread(target=self.on_action,args=(op,),daemon=True).start()
@@ -160,10 +163,11 @@ class Companion:
         except queue.Empty:
             return
         with self.lock:
-            if not self.lab or not self.connected or generation != self.generation:
+            if not self.share_history or not self.connected or generation != self.generation:
                 return
             writer = self.writer
-        response = handler(request)
+            # Keep side effects bound to the generation that requested them.
+            response = handler(request)
         def deliver():
             try:
                 # Never send a delayed reply on a replacement connection.
@@ -254,7 +258,7 @@ class Companion:
     def close(self):
         with self.lock:
             self.generation += 1
-            self.connected = self.lab = False
+            self.connected = self.lab = self.share_history = False
             self.library = queue.Queue(maxsize=3)
             stream,self.stream = self.stream,None
             self.writer = None

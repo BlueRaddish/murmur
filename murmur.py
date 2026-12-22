@@ -539,10 +539,21 @@ class Typist:
         except Exception:
             return False
 
-    def phone_key(self) -> bool:
-        if not ctypes.windll.user32.GetForegroundWindow() or self.foreground_is_ours() or self.modifiers_down():
+    def phone_key(self, text=None) -> bool:
+        target = ctypes.windll.user32.GetForegroundWindow()
+        if not target or self.foreground_is_ours() or self.modifiers_down():
             return False
-        self.kb.tap(Key.enter)
+        if text is None:
+            self.kb.tap(Key.enter)
+        else:
+            try:
+                pyperclip.copy(text)
+            except pyperclip.PyperclipException:
+                return False
+            if target != ctypes.windll.user32.GetForegroundWindow() or self.modifiers_down():
+                return False
+            with self.kb.pressed(Key.ctrl):
+                self.kb.tap("v")
         return True
 
     def type(self, text: str) -> None:
@@ -1362,7 +1373,7 @@ def make_icon(state: str, cfg: dict):
     return mark(64, tray_color(state, cfg))
 
 
-def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
+def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_history=False) -> None:
     """Main thread: Tk root (hidden) drives the overlay timer and owns the app window.
     Background threads: tray icon, model load. The model loads after the UI is up."""
     import tkinter as tk
@@ -1485,6 +1496,7 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
                 panel = app.phone_window = PhoneWindow(root, app, cfg, on_save)
                 panel.window.withdraw()
                 if any(d["address"] == connect_phone.upper() for d in panel.devices):
+                    panel.share_history.set(share_phone_history)
                     panel.start_connection(connect_phone.upper())
                     def report():
                         if panel.connecting:
@@ -1519,12 +1531,13 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None) -> None:
                 icon.update_menu()
             overlay.tick()
             app = holder["app"]
-            if app and app.phone.lab and not app.phone.library.empty():
+            if app and app.phone.share_history and not app.phone.library.empty():
                 def handle_library(request):
                     if app.recording or app.pending or not cfg.get("phone_enabled"):
                         return dict(request=request.get("request"),action=request.get("action"),
                                     error="Finish recording and connecting first.")
-                    return library_reply(history,request,win.open_phone_prompt)
+                    return library_reply(history,request,win.open_phone_prompt if app.phone.lab else None,
+                                         app.typist.phone_key if app.state=="idle" and not app._voice_active() else None)
                 app.phone.serve_library(handle_library)
         except Exception as e:   # a draw bug must not stop the timer (the overlay would freeze)
             log(f"overlay: {e}")
@@ -1556,6 +1569,7 @@ def main(argv=None) -> int:
     p.add_argument("--config", type=Path, default=APPDIR / "config.json")
     p.add_argument("--console", action="store_true", help="no tray/overlay/window; log to the console")
     p.add_argument("--list-devices", action="store_true", help="print audio devices and exit")
+    p.add_argument("--share-phone-history", action="store_true", help="share retained transcripts for this --connect-phone session")
     p.add_argument("--connect-phone", metavar="PAIRED_ADDRESS", help="connect a paired Android phone on this launch")
     p.add_argument("--diagnose-phone", type=Path, metavar="REPORT.json", help="check Bluetooth radio, paired devices and RFCOMM socket without recording")
     p.add_argument("--diagnose-memory", type=Path, metavar="REPORT.json",
@@ -1602,7 +1616,7 @@ def main(argv=None) -> int:
         except KeyboardInterrupt:
             pass
         return 0
-    run_app(factory, cfg, a.config, a.connect_phone)
+    run_app(factory, cfg, a.config, a.connect_phone, a.share_phone_history)
     return 0
 
 

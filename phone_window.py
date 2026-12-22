@@ -26,6 +26,10 @@ class PhoneWindow:
         ttk.Label(body,textvariable=self.state,wraplength=535).pack(anchor='w',fill='x',pady=(0,14))
         self.choice = ttk.Combobox(body,state='readonly')
         self.choice.pack(fill='x')
+        self.share_history = tk.BooleanVar(value=False)
+        self.share_check = ttk.Checkbutton(body,text='Share transcription history for this connection',
+                                           variable=self.share_history)
+        self.share_check.pack(anchor='w',pady=(8,0))
         buttons = ttk.Frame(body)
         buttons.pack(fill='x',pady=12)
         self.connect_button = ttk.Button(buttons,text='Connect & use phone',command=self.connect)
@@ -34,7 +38,7 @@ class PhoneWindow:
         self.disconnect_button.pack(side='left',padx=8)
         ttk.Button(buttons,text='Refresh',command=self.refresh).pack(side='right')
         ttk.Button(body,text='Windows Bluetooth settings',command=lambda:os.startfile('ms-settings:bluetooth')).pack(anchor='w')
-        ttk.Label(body,text='1. Pair the phone and PC in Bluetooth settings.\n2. In Murmur Mic, choose this PC and tap Connect.\n3. Connect here. Record on the phone or use Ctrl+Win.\n\nClosing this panel leaves the link available. Quitting Murmur ends it.',wraplength=535,justify='left').pack(anchor='w',pady=(15,0))
+        ttk.Label(body,text='1. Pair the phone and PC in Bluetooth settings.\n2. In Murmur Mic, choose this PC and tap Connect.\n3. Connect here. The phone can press Enter in the focused app.\nWith sharing on, it can read and paste saved transcripts.',wraplength=535,justify='left').pack(anchor='w',pady=(15,0))
         self.web_button = ttk.Button(body,text='iPhone, iPad or other browser over Wi-Fi…',command=self.browser_setup)
         self.web_button.pack(anchor='w',pady=(14,0))
         self.lab_button = ttk.Button(body,text='Connect Lab + share history',command=lambda:self.connect(lab=True))
@@ -78,10 +82,12 @@ class PhoneWindow:
         self.connecting = True
         self.connection_generation += 1
         generation = self.connection_generation
+        share = self.share_history.get()
+        self.share_history.set(False)
         def work():
             try:
                 self.app.phone.connect(address,(lambda:browser) if browser else None,
-                                       cancelled=lambda:generation != self.connection_generation,lab=lab)
+                                       cancelled=lambda:generation != self.connection_generation,lab=lab,share_history=share)
                 if generation == self.connection_generation:
                     self.result = (True,'' if browser else address)
             except Exception as exc:
@@ -238,7 +244,8 @@ class PhoneWindow:
                         self.app.ctl.release()
             else:
                 self.app.phone._status(value)
-        prefix = 'Lab · History shared  /  ' if self.app.phone.lab else ''
+        self.share_check.configure(state='disabled' if self.connecting or self.app.phone.connected else 'normal')
+        prefix = 'Lab · History shared  /  ' if self.app.phone.lab else 'History shared  /  ' if self.app.phone.share_history else ''
         self.state.set(prefix+self.app.phone.status)
         self.lab_button.configure(state='normal' if self.devices and not self.connecting and not self.app.phone.connected else 'disabled')
         self.web_button.configure(state='disabled' if self.connecting or self.app.phone.connected else 'normal')
