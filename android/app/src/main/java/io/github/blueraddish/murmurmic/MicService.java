@@ -200,7 +200,7 @@ public class MicService extends Service {
 
     void requestEnter() {
         Wire channel=wire;
-        if(channel==null || !running || !linked || !canEnter || enterPending || transcribing) return;
+        if(channel==null || !running || !linked || !canEnter || enterPending || recording || transcribing) return;
         enterPending=true;
         enterResult=0;
         try {

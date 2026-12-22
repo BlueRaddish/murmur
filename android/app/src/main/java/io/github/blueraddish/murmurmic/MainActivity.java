@@ -24,7 +24,7 @@ public class MainActivity extends Activity {
     RecorderTheme theme;
     Button primary;
     ImageButton devices, history, themeButton, enter;
-    GlassControls glass;
+    LinearLayout actions;
     Dialog picker;
     SignalView signal;
     BluetoothAdapter bluetooth;
@@ -151,33 +151,37 @@ public class MainActivity extends Activity {
         error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         controls.addView(error,row(10));
         int diameter=dp(compact?56:64);
-        LinearLayout actions=new LinearLayout(this);
+        actions=new LinearLayout(this);
         actions.setGravity(Gravity.CENTER);
         primary=button(compact?17:18);
         primary.setPadding(dp(14),dp(6),dp(14),dp(6));
         primary.setCompoundDrawablePadding(dp(8)); primary.setOnClickListener(v->act());
-        primary.setBackground(ripple(Color.TRANSPARENT,Color.BLACK,50));
+        RippleDrawable fill=ripple(PhonePalette.readable(PhonePalette.DEFAULT.record),Color.BLACK,50);
+        primary.setBackground(fill);
+        signal.setButton((GradientDrawable)fill.getDrawable(0));
         primary.setMaxLines(2);
         primary.setAutoSizeTextTypeUniformWithConfiguration(13,18,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        // Keep both targets fixed when Record becomes Stop, including on narrow displays.
-        actions.addView(primary,new LinearLayout.LayoutParams(dp(228),diameter,1));
+        // Give Stop the whole row, including the idle gap and Enter circle.
+        actions.addView(primary,new LinearLayout.LayoutParams(0,diameter,1));
         enter=icon("Enter on PC",R.drawable.ic_enter);
         enter.setTooltipText("Press Enter on your PC");
         enter.setOnClickListener(v->{
             MicService service=MicService.instance;
-            if(service!=null && pendingUntil==0) service.requestEnter();
+            if(service!=null && !MicService.recording && pendingUntil==0) service.requestEnter();
             render();
         });
         LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(diameter,diameter);
         side.setMarginStart(dp(12)); actions.addView(enter,side);
-        glass=new GlassControls(this,primary,enter);
-        actions.setBackground(glass);
-        signal.setButton(glass);
-        LinearLayout.LayoutParams actionRow=new LinearLayout.LayoutParams(-2,-2);
+        int pairWidth=dp(228)+diameter+dp(12);
+        LinearLayout.LayoutParams actionRow=new LinearLayout.LayoutParams(pairWidth,-2);
         actionRow.topMargin=dp(compact?22:30); controls.addView(actions,actionRow);
 
         scroll.setOnApplyWindowInsetsListener((v,insets)-> {
             signal.setNavigationInset(insets.getSystemWindowInsetBottom());
+            int available=getResources().getDisplayMetrics().widthPixels-2*margin
+                    -insets.getSystemWindowInsetLeft()-insets.getSystemWindowInsetRight();
+            actionRow.width=Math.min(pairWidth,available);
+            actions.setLayoutParams(actionRow);
             page.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
                 insets.getSystemWindowInsetRight(),0);
             controls.setPadding(margin,0,margin,Math.max(base+dp(12),insets.getSystemWindowInsetBottom()+dp(16)));
@@ -202,10 +206,10 @@ public class MainActivity extends Activity {
         themeButton.setContentDescription(theme.light?"Switch to dark mode":"Switch to light mode");
         themeButton.setImageResource(theme.light?R.drawable.ic_moon:R.drawable.ic_sun);
         themeButton.setColorFilter(ink);
-        themeButton.setBackground(GlassControls.header(this,theme,accent));
+        themeButton.setBackground(ripple(paper,ink,48));
         history.setColorFilter(ink);
-        history.setBackground(GlassControls.header(this,theme,accent));
-        enter.setBackground(ripple(Color.TRANSPARENT,ink,50));
+        history.setBackground(ripple(paper,ink,48));
+        enter.setBackground(ripple(paper,ink,50));
         signal.setLight(theme.light);
         lastRender="";
     }
@@ -364,7 +368,7 @@ public class MainActivity extends Activity {
         long result=MicService.enterResult;
         boolean sent=linked && result>0 && now-result<650;
         boolean refused=linked && result<0 && now+result<3000;
-        boolean showEnter=linked && MicService.canEnter;
+        boolean showEnter=linked && MicService.canEnter && !live;
         String key=Arrays.asList(showEnter,MicService.enterPending,sent,refused,active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
@@ -402,13 +406,18 @@ public class MainActivity extends Activity {
         if(locked && picker!=null) picker.dismiss();
         devices.setEnabled(!locked);
         devices.setColorFilter(live?muted:linked?tint:ink);
-        devices.setBackground(GlassControls.header(this,theme,linked?tint:accent));
+        devices.setBackground(ripple(linked&&!live?theme.soft:paper,ink,48));
         history.setEnabled(!locked && !busy); history.setAlpha(locked || busy?.5f:1f);
         clock.setVisibility(live || (busy && clock.length()>0)?View.VISIBLE:View.GONE);
         state.setTextSize(live || busy?18:getResources().getConfiguration().screenWidthDp<340?23:27);
         state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
         detail.setText(refused?"Focus a PC text field and release modifier keys.":hint);
+        if(live && enter.getVisibility()==View.VISIBLE && actions.isLaidOut()
+                && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            android.transition.TransitionManager.beginDelayedTransition(actions,
+                    new android.transition.ChangeBounds().addTarget(primary).setDuration(180));
+        }
         enter.setVisibility(showEnter?View.VISIBLE:View.GONE);
         enter.setEnabled(showEnter && pendingUntil==0 && !MicService.transcribing && !MicService.enterPending);
         enter.setAlpha(enter.isEnabled()?1f:.45f);
@@ -426,7 +435,6 @@ public class MainActivity extends Activity {
         primary.setText(pendingUntil==0?action:pendingStart?"Starting…":"Stopping…");
         int fg=0xff090d10;
         primary.setTextColor(fg);
-        glass.update(theme,hue,live);
         Drawable symbol=null;
         if(glyph!=0 && pendingUntil==0) {
             symbol=getDrawable(glyph).mutate(); symbol.setTint(fg);
