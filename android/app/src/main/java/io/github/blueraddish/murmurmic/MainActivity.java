@@ -24,7 +24,7 @@ public class MainActivity extends Activity {
     RecorderTheme theme;
     Button primary;
     ImageButton devices, history, themeButton, enter;
-    LinearLayout actions;
+    RecorderRow actions;
     Dialog picker;
     SignalView signal;
     BluetoothAdapter bluetooth;
@@ -151,18 +151,12 @@ public class MainActivity extends Activity {
         error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         controls.addView(error,row(10));
         int diameter=dp(compact?56:64);
-        actions=new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER);
         primary=button(compact?17:18);
         primary.setPadding(dp(14),dp(6),dp(14),dp(6));
         primary.setCompoundDrawablePadding(dp(8)); primary.setOnClickListener(v->act());
-        RippleDrawable fill=ripple(PhonePalette.readable(PhonePalette.DEFAULT.record),Color.BLACK,50);
-        primary.setBackground(fill);
-        signal.setButton((GradientDrawable)fill.getDrawable(0));
+        primary.setBackground(ripple(Color.TRANSPARENT,Color.BLACK,50));
         primary.setMaxLines(2);
         primary.setAutoSizeTextTypeUniformWithConfiguration(13,18,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        // Give Stop the whole row, including the idle gap and Enter circle.
-        actions.addView(primary,new LinearLayout.LayoutParams(0,diameter,1));
         enter=icon("Enter on PC",R.drawable.ic_enter);
         enter.setTooltipText("Press Enter on your PC");
         enter.setOnClickListener(v->{
@@ -170,8 +164,8 @@ public class MainActivity extends Activity {
             if(service!=null && !MicService.recording && pendingUntil==0) service.requestEnter();
             render();
         });
-        LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(diameter,diameter);
-        side.setMarginStart(dp(12)); actions.addView(enter,side);
+        actions=new RecorderRow(this,primary,enter,diameter,dp(12));
+        signal.setButton(actions);
         int pairWidth=dp(228)+diameter+dp(12);
         LinearLayout.LayoutParams actionRow=new LinearLayout.LayoutParams(pairWidth,-2);
         actionRow.topMargin=dp(compact?22:30); controls.addView(actions,actionRow);
@@ -209,7 +203,7 @@ public class MainActivity extends Activity {
         themeButton.setBackground(ripple(paper,ink,48));
         history.setColorFilter(ink);
         history.setBackground(ripple(paper,ink,48));
-        enter.setBackground(ripple(paper,ink,50));
+        enter.setBackground(ripple(Color.TRANSPARENT,ink,50));
         signal.setLight(theme.light);
         lastRender="";
     }
@@ -413,14 +407,9 @@ public class MainActivity extends Activity {
         state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
         detail.setText(refused?"Focus a PC text field and release modifier keys.":hint);
-        if(live && enter.getVisibility()==View.VISIBLE && actions.isLaidOut()
-                && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            android.transition.TransitionManager.beginDelayedTransition(actions,
-                    new android.transition.ChangeBounds().addTarget(primary).setDuration(180));
-        }
-        enter.setVisibility(showEnter?View.VISIBLE:View.GONE);
+        actions.update(linked && MicService.canEnter,live,paper);
         enter.setEnabled(showEnter && pendingUntil==0 && !MicService.transcribing && !MicService.enterPending);
-        enter.setAlpha(enter.isEnabled()?1f:.45f);
+        enter.setAlpha(!showEnter || enter.isEnabled() || pendingStart && pendingUntil!=0?1f:.45f);
         enter.setImageResource(sent?R.drawable.ic_check:R.drawable.ic_enter);
         enter.setColorFilter(sent?accent:refused?stop:ink);
         detail.setCompoundDrawablePadding(dp(8));

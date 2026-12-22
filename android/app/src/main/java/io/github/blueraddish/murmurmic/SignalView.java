@@ -26,8 +26,8 @@ final class SignalView extends View {
     private boolean wasConnected;
     private final Glow envelope=new Glow();
     private float lastGlow=65, lastLight=.09f;
-    private android.graphics.drawable.GradientDrawable button;
-    void setButton(android.graphics.drawable.GradientDrawable background) {
+    private RecorderRow button;
+    void setButton(RecorderRow background) {
         button=background;
         invalidate();
     }
@@ -139,8 +139,7 @@ final class SignalView extends View {
         int a=blend(blend(colors.record,colors.busy,finish.amber),0xff8ee2b9,finish.mint);
         int b=blend(blend(colors.busy,Color.WHITE,finish.amber),0xff62dab6,finish.mint);
         if(a!=leftColor || b!=rightColor) gradients(a,b);
-        if(button!=null && button.getColor().getDefaultColor()!=buttonColor)
-            button.setColor(buttonColor);
+        if(button!=null) button.setColor(buttonColor);
         float peak=live?advance(animate):0;
         if(live) {
             float energy=animate?envelope.follow(peak,lastFrame):0;
