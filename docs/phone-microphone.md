@@ -31,7 +31,7 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.4.2 starts in dark mode. Tap the sun or moon at the top right
+Murmur Mic 0.4.3 starts in dark mode. Tap the sun or moon at the top right
 to switch between light and dark, even while recording. Android saves the
 preference separately for Mic and Lab. The browser remembers the choice at
 the same address when local storage is available. A new pairing port may
@@ -63,7 +63,7 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Manual Enter and History
 
-Windows 1.5.2 supports these controls in Mic, Lab and the browser. Focus the
+Windows 1.5.3 supports these controls in Mic, Lab and the browser. Focus the
 intended PC field before using them. The circular return arrow presses **Enter**
 once between takes. As recording starts, the arrow fades and its circle
 slides into **Stop & transcribe**. The entire row stops recording immediately,
@@ -84,6 +84,11 @@ one line. Longer previews end in an ellipsis. Scroll to load older entries.
 
 - Tap once to paste the complete transcript into the focused PC app. This
   replaces the Windows clipboard, just like ordinary dictation.
+- Tap the circular return arrow at the bottom right to press Enter on your
+  PC without leaving History. It stays in reach as you scroll or read an
+  entry. If you tap immediately after selecting a transcript, Enter waits
+  up to 1.5 seconds for the PC to confirm the paste. Closing History,
+  losing focus or a failed paste cancels that pending Enter.
 - Double-tap to read the full transcript without pasting. You can also
   long-press on Android or press Right Arrow on a focused browser entry.
   Go back to return to the same place in the list.
@@ -218,7 +223,11 @@ without an extra Enter. Verify that Enter works again after processing.
 In History, check that long entries show an ellipsis and more load as
 you scroll. Double-tap an entry, scroll the full text, then go back. Check
 that the position is preserved and nothing pasted. Tap once for a single
-paste of the complete transcript. Disconnect and confirm history stays hidden on an unshared link.
+paste of the complete transcript. Verify that the bottom-right arrow sends
+one Enter and keeps the list open. Repeat with an immediate tap on Enter
+after a preview, then with a rejected paste. Only the successful paste
+should be followed by Enter. Disconnect and confirm that an unshared link
+keeps history hidden.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
 `python tests/test_murmur.py`, `tests/test_chord_delay.py`,
 `tests/test_plugins.py`, `tests/test_hub_integration.py`, `tests/test_window.py`
