@@ -64,6 +64,26 @@ public class LinkChecks extends Instrumentation {
             list.put("items",new org.json.JSONArray().put(new JSONObject().put("id","sample").put("text","Test note")));
             service.receiveLibrary(channel,list);
             Thread.sleep(350);
+            int[] clearance=new int[1];
+            runOnMainSync(()->{
+                View decor=history.getWindow().getDecorView();
+                ArrayList<View> keys=new ArrayList<>();
+                decor.findViewsWithText(keys,"Enter on PC",View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                if(keys.size()!=1) return;
+                View key=keys.get(0);
+                int[] position=new int[2];
+                key.getLocationInWindow(position);
+                android.view.WindowInsets insets=decor.getRootWindowInsets();
+                int nav=Build.VERSION.SDK_INT>=30
+                        ?insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom
+                        :insets.getStableInsetBottom();
+                clearance[0]=decor.getHeight()-nav-position[1]-key.getHeight();
+            });
+            require(clearance[0]>=Math.round(28*history.getResources().getDisplayMetrics().density),
+                    "History Enter too close to navigation bar, clearance in px = "+clearance[0]);
+            Bundle geometry=new Bundle();
+            geometry.putInt("history_enter_clearance_px",clearance[0]);
+            sendStatus(1,geometry);
             for(boolean success:new boolean[]{false,true}) {
                 tap(history,"Test note");
                 tap(history,"Enter on PC");

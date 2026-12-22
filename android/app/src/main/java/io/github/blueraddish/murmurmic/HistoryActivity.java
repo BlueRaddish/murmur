@@ -17,6 +17,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
@@ -61,10 +62,19 @@ public final class HistoryActivity extends Activity {
         root.setSaveFromParentEnabled(false);
         root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         int side=Math.max(dp(20),(getResources().getDisplayMetrics().widthPixels-dp(560))/2);
-        root.setPadding(side,dp(12),side,dp(16));
+        // Leave room for a 48dp button bar even before the first insets arrive.
+        int clearance=dp(28);
+        int minBottom=clearance+(getResources().getConfiguration().orientation==
+                android.content.res.Configuration.ORIENTATION_PORTRAIT?dp(48):0);
+        root.setPadding(side,dp(12),side,minBottom);
         root.setOnApplyWindowInsetsListener((v,i)->{
+            // Keep the footer still when the navigation bar hides and reappears.
+            int nav=android.os.Build.VERSION.SDK_INT>=30
+                    ?i.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+                    :i.getStableInsetBottom();
+            int bottom=Math.max(nav,i.getSystemWindowInsetBottom());
             root.setPadding(side+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),
-                    side+i.getSystemWindowInsetRight(),dp(16)+i.getSystemWindowInsetBottom());
+                    side+i.getSystemWindowInsetRight(),Math.max(minBottom,bottom+clearance));
             return i;
         });
         LinearLayout head=new LinearLayout(this);
@@ -84,11 +94,10 @@ public final class HistoryActivity extends Activity {
         root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout footer=new LinearLayout(this);
         footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        root.addView(footer,row(0));
+        root.addView(footer,row(8));
         openButton=button("Open Promptify on PC",true,v->query("open",selected));
         openButton.setVisibility(View.GONE);
         LinearLayout.LayoutParams prompt=new LinearLayout.LayoutParams(0,-2,1);
-        prompt.topMargin=dp(8);
         footer.addView(openButton,prompt);
         enter=new ImageButton(this);
         enter.setContentDescription("Enter on PC");
@@ -99,7 +108,7 @@ public final class HistoryActivity extends Activity {
         enter.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2876b698),circle,null));
         enter.setOnClickListener(v->pressEnter());
         LinearLayout.LayoutParams key=new LinearLayout.LayoutParams(dp(56),dp(56));
-        key.setMarginStart(dp(10)); key.topMargin=dp(8);
+        key.setMarginStart(dp(10));
         footer.addView(enter,key);
         setContentView(root);
         theme.systemBars(this);
