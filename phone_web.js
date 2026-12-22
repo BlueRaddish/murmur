@@ -9,6 +9,9 @@ let canEnter=false,enterPending=false,enterTimer;
 function controls(){
   enter.hidden=!linked || !canEnter;
   enter.disabled=enter.hidden || busy || enterPending || action.disabled || !!(current && !mic);
+  historyButton.hidden=!linked || !canBrowse;
+  historyButton.disabled=historyButton.hidden || busy || !!current || action.disabled || !pcIdle;
+  if(historyButton.disabled && library.open)closeHistory();
 }
 function enterMessage(message='',result=''){
   clearTimeout(enterTimer);
@@ -31,6 +34,125 @@ enter.onclick=()=>{
   },4500);
   command('request_enter');
 };
+const library=el('library'),historyButton=el('historyButton'),libraryStatus=el('libraryStatus');
+const rows=el('rows'),entries=el('entries'),earlier=el('earlier'),detail=el('detail'),back=el('historyBack');
+let canBrowse=false,canPaste=false,pcIdle=false,sequence=0,waiting,historyTimer,tap;
+function cancelTap(){
+  if(!tap)return;
+  clearTimeout(tap.timer);
+  tap.button.classList.remove('selected');
+  tap=null;
+}
+function resetHistory(){
+  cancelTap();clearTimeout(historyTimer);waiting=null;
+  detail.replaceChildren();rows.replaceChildren();
+  detail.hidden=back.hidden=earlier.hidden=true;
+  entries.hidden=false;
+  el('libraryTitle').textContent='History';
+  libraryStatus.textContent='';
+}
+function closeHistory(){
+  resetHistory();
+  library.close();
+}
+function browse(action,fields={}){
+  cancelTap();
+  if(historyButton.disabled || document.hidden || !library.open || waiting)return;
+  if(action==='paste' && !canPaste)return;
+  const request=String(++sequence);
+  waiting={request,action,...fields};
+  libraryStatus.textContent=action==='paste'?'Pasting on your PC…':'Loading from your PC…';
+  historyTimer=setTimeout(()=>{
+    waiting=null;
+    libraryStatus.textContent='No response. Check your PC.';
+  },8000);
+  command('library',waiting);
+}
+function readEntry(id){
+  if(waiting)return;
+  cancelTap();
+  el('libraryTitle').textContent='Transcript';
+  detail.hidden=back.hidden=false;
+  entries.hidden=true;
+  back.focus();
+  browse('detail',{id,offset:0});
+}
+function addEntry(item){
+  const row=document.createElement('div'),summary=document.createElement('button');
+  const stamp=document.createElement('time'),text=document.createElement('span');
+  row.className='entry';summary.className='summary';
+  const date=new Date(item.t*1000);
+  stamp.textContent=date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  text.textContent=item.text;
+  summary.append(stamp,text);
+  summary.ariaLabel=(canPaste?'Paste on PC':'Read transcript')+', '+stamp.textContent+', '+item.text;
+  summary.onclick=()=>{
+    if(waiting)return;
+    if(!canPaste || tap?.button===summary){readEntry(item.id);return}
+    cancelTap();
+    summary.classList.add('selected');
+    tap={button:summary,timer:setTimeout(()=>browse('paste',{id:item.id}),360)};
+  };
+  row.append(summary);
+  if(canPaste){
+    const read=document.createElement('button');
+    read.className='read';read.textContent='Read';
+    read.ariaLabel='Read transcript from '+stamp.textContent;
+    read.onclick=()=>readEntry(item.id);
+    row.append(read);
+  }
+  rows.append(row);
+}
+function historyReply(m){
+  if(!library.open || !waiting || m.request!==waiting.request || m.action!==waiting.action)return;
+  const sent=waiting;
+  waiting=null;clearTimeout(historyTimer);
+  if(m.error){libraryStatus.textContent=m.error;return}
+  if(m.action==='list'){
+    for(const item of m.items)addEntry(item);
+    earlier.hidden=!m.more;
+    libraryStatus.textContent=!rows.childElementCount?'No saved transcripts on this PC.':
+      canPaste?'Tap to paste on your PC. Double-tap to read.':'Tap a transcript to read it.';
+  }else if(m.id!==sent.id){
+    libraryStatus.textContent='This transcript changed. Reopen History.';
+  }else if(m.action==='paste'){
+    libraryStatus.textContent=m.pasted===true?'Pasted on your PC.':'Paste not confirmed. Check your PC.';
+  }else{
+    detail.append(document.createTextNode(m.text));
+    if(Number.isSafeInteger(m.next) && m.next>sent.offset && m.text){
+      browse('detail',{id:m.id,offset:m.next});
+    }else{
+      libraryStatus.textContent=new Date(m.t*1000).toLocaleString();
+      detail.focus();
+    }
+  }
+}
+historyButton.onclick=()=>{
+  resetHistory();library.showModal();browse('list',{offset:0});
+};
+earlier.onclick=()=>browse('list',{offset:rows.childElementCount});
+back.onclick=()=>{
+  clearTimeout(historyTimer);waiting=null;
+  detail.replaceChildren();detail.hidden=back.hidden=true;entries.hidden=false;
+  el('libraryTitle').textContent='History';
+  libraryStatus.textContent=canPaste?'Tap to paste on your PC. Double-tap to read.':'Tap a transcript to read it.';
+  el('historyDone').focus();
+};
+el('historyDone').onclick=closeHistory;
+library.oncancel=resetHistory;
+library.onclick=e=>{
+  if(e.target!==library)return;
+  const r=library.getBoundingClientRect();
+  if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)closeHistory();
+};
+library.onpointerdown=e=>{
+  if(tap?.button.contains(e.target))clearTimeout(tap.timer);
+  else cancelTap();
+};
+entries.onscroll=library.onpointercancel=cancelTap;
+window.addEventListener('blur',cancelTap);
+document.addEventListener('visibilitychange',()=>{if(document.hidden && library.open)closeHistory()});
+
 el('host').textContent=location.hostname;
 el('devices').onclick=()=>sheet.showModal();
 el('done').onclick=()=>sheet.close();
@@ -255,6 +377,7 @@ function closeLink(reason){
   if(sheet.open)sheet.close();
   finished=true;linked=false;busy=false;awaitingResult=false;clearTimeout(watchdog);release();
   canEnter=false;enterPending=false;
+  canBrowse=canPaste=pcIdle=false;
   cancelAnimationFrame(settleFrame);settleFrame=null;
   if(ws)ws.close();if(ctx)ctx.close().catch(()=>{});
   show('Disconnected',reason+' Start a new browser link in Murmur on your PC.',null);
@@ -326,9 +449,13 @@ function receive(e){
   if(frame[4]!==1 || new DataView(e.data).getUint32(0)!==frame.length-4)throw Error();
   const m=JSON.parse(decode.decode(frame.subarray(5)));
   if(m.palette)tint(m.palette);
-  if(m.op==='state'){busy=m.state==='busy';controls()}
+  if(m.op==='state'){busy=m.state==='busy';pcIdle=m.state==='idle';controls()}
   if(m.op==='ping')command('pong');
-  else if(m.op==='hello_ack'){linked=true;canEnter=m.enter===true;ready()}
+  else if(m.op==='hello_ack'){
+    linked=pcIdle=true;canEnter=m.enter===true;
+    canBrowse=m.history===true;canPaste=m.paste===true;ready();
+  }
+  else if(m.op==='library')historyReply(m);
   else if(m.op==='enter_result' && enterPending){
     enterPending=false;
     if(m.ok===true)enterMessage('Enter sent','ok');

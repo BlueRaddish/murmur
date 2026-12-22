@@ -57,6 +57,13 @@ header .round {
   -webkit-backdrop-filter:blur(14px) saturate(1.3); backdrop-filter:blur(14px) saturate(1.3);
 }
 #theme { margin-left:0 }
+#historyButton:not([hidden]) + #devices { margin-left:0 }
+#historyButton:disabled { opacity:.45 }
+@media(max-width:370px) {
+  header { gap:5px; font-size:1rem }
+  header>svg { width:27px }
+  header .round { width:44px; height:44px; min-height:44px }
+}
 #moon,[data-theme=light] #sun { display:none }
 [data-theme=light] #moon { display:block }
 [data-theme=light] dialog { background:white; border-color:#14232c20 }
@@ -141,6 +148,26 @@ dialog p { margin:14px 0 0; font-size:.94rem }
 #host { overflow-wrap:anywhere; display:block; margin-top:16px }
 #badge { color:var(--accent); font-size:.94rem }
 #leave { width:100%; margin:24px auto 0; background:#ff958a19; color:var(--warm); min-height:52px }
+#library {
+  width:min(calc(100% - 16px),470px); padding:18px 16px 8px; overflow:hidden;
+  height:86vh; height:86dvh; max-height:calc(100dvh - env(safe-area-inset-top) - 32px);
+  margin-bottom:calc(10px + env(safe-area-inset-bottom));
+}
+#library[open] { display:flex; flex-direction:column }
+#library button { color:var(--ink); background:none; min-height:44px; padding:6px; font-size:.96rem }
+#library button:focus-visible { outline-offset:-3px }
+#library .round { background:var(--bg) }
+#library .sheetHead { flex:none; gap:8px }
+#libraryStatus { margin:12px 4px; min-height:2.8em; line-height:1.4; overflow-wrap:anywhere }
+#entries,#detail { overflow:auto; overscroll-behavior:contain; flex:1; margin:0 -4px }
+#detail { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; padding:4px 10px 28px }
+.entry { display:flex; align-items:center; gap:4px; padding:6px 0; border-top:1px solid #84969a40 }
+#library .summary { display:block; text-align:left; flex:1; min-width:0; border-radius:14px; font-weight:450 }
+.summary time { display:block; color:var(--muted); font-size:.78rem; margin-bottom:5px }
+.summary span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; overflow:hidden }
+#library .summary:active,#library .summary.selected { background:var(--bg) }
+#library .read,#library #earlier { color:var(--accent); font-size:.91rem }
+#library #earlier { margin:8px auto; padding-inline:18px }
 @media(max-height:650px) {
   header { margin-bottom:8vh }
   #spotlight { width:min(98vw,43vh) }
@@ -162,6 +189,11 @@ dialog p { margin:14px 0 0; font-size:.94rem }
   <header>
     <svg viewBox="0 0 64 64" width="36" height="36" fill="var(--mint)" aria-hidden="true"><path d="M8 52V28A12 12 0 0 1 32 28V52H24V28A4 4 0 0 0 16 28V52Z M24 52V28A16 16 0 0 1 56 28V52H48V28A8 8 0 0 0 32 28V52Z"/></svg>
     Murmur Mic
+    <button id="historyButton" class="round" hidden disabled aria-label="Transcript history" aria-haspopup="dialog" aria-controls="library">
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 4H9a5 5 0 0 0 0 10h1v6a1 1 0 0 0 2 0V6h3v14a1 1 0 0 0 2 0V6h2a1 1 0 0 0 0-2Z"/>
+      </svg>
+    </button>
     <button id="devices" class="round" aria-label="Computer and connection" aria-haspopup="dialog" aria-controls="device">
       <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
         <rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-4 0h8"/>
@@ -225,6 +257,21 @@ dialog p { margin:14px 0 0; font-size:.94rem }
   <p>Speech is transcribed on this PC. To switch computers, scan a new QR code from Murmur on the other PC.</p>
   <p id="warning" hidden>Disconnecting will cancel this recording.</p>
   <button id="leave" hidden>Disconnect</button>
+</dialog>
+<dialog id="library" aria-labelledby="libraryTitle">
+  <div class="sheetHead">
+    <button id="historyBack" hidden>Back</button>
+    <h2 id="libraryTitle">History</h2>
+    <button id="historyDone" class="round" aria-label="Close history" autofocus>
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 12 12M4 16 16 4"/></svg>
+    </button>
+  </div>
+  <p id="libraryStatus" role="status"></p>
+  <div id="entries">
+    <div id="rows"></div>
+    <button id="earlier" hidden>Show earlier transcripts</button>
+  </div>
+  <div id="detail" hidden tabindex="0"></div>
 </dialog>
 <script src="/mic.js"></script>
 </body>

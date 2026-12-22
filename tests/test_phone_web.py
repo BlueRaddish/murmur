@@ -8,12 +8,14 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from phone_input import Companion
+from phone_library import reply, PAGE
 from phone_web import BrowserStream
 
 def wait(check):
@@ -50,11 +52,25 @@ def check(engine,folder,output,light=False):
         enters.append(phone.session)
         return release_enter.wait(3) and len(enters)!=2
     phone.on_enter=fake_enter
+    pasted=[]
+    samples=['I moved our meeting to Thursday.','The next train leaves at eight.',
+             'Could you pick up some coffee on the way home?','Remember to send the notes after lunch.']
+    records=[dict(t=1734800000+i*660,text=samples[i%4]) for i in range(PAGE+1)]
+    records[-1].update(text='Please send me the updated project plan.\n'+'Detailed notes. '*3900,
+                       draft={'prompts':['PRIVATE DRAFT']})
+    history=SimpleNamespace(items=records,prune=lambda:None)
+    def respond(action):
+        wait(lambda:not phone.library.empty())
+        def handle(request):
+            assert request['action']==action
+            assert 'text' not in request
+            return reply(history,request,paste=lambda text:pasted.append(text) or True)
+        phone.serve_library(handle)
     phone.set_palette('#fec987','#8db9fc',True)
     pcm=bytearray()
     errors=[]
     def open_link():
-        try: phone.connect('127.0.0.1',lambda:stream)
+        try: phone.connect('127.0.0.1',lambda:stream,share_history=True)
         except Exception as exc: errors.append(str(exc))
     def activity(op):
         try:
@@ -157,6 +173,8 @@ def check(engine,folder,output,light=False):
                 page.screenshot(path=str(output/(name+'-'+state+'.png')),full_page=True)
         screen('connect')
         enter=page.get_by_role('button',name='Send Enter to PC')
+        history_button=page.locator('#historyButton')
+        assert history_button.is_hidden()
         assert enter.is_hidden()
         page.locator('#action').click()
         if not page.evaluate('!!navigator.mediaDevices && !!window.AudioContext'):
@@ -174,6 +192,46 @@ def check(engine,folder,output,light=False):
         rest=page.evaluate(heights)
         assert page.evaluate(colors)==['rgb(254,201,135)','rgb(141,185,252)']
         screen('ready')
+        history_button.tap()
+        respond('list')
+        preview=page.locator('.summary').first
+        preview.wait_for()
+        assert page.locator('.summary').count()==PAGE
+        screen('history')
+        preview.dblclick()
+        respond('detail')
+        respond('detail')
+        wait(lambda:page.locator('#detail').text_content()==records[-1]['text'])
+        assert not pasted and 'PRIVATE DRAFT' not in page.content()
+        screen('detail')
+        page.locator('#historyBack').tap()
+        page.locator('.read').nth(1).tap()
+        respond('detail')
+        wait(lambda:page.locator('#detail').text_content()==records[-2]['text'])
+        page.locator('#historyBack').tap()
+        preview.tap()
+        page.locator('#entries').evaluate('e=>e.scrollTop=120')
+        page.wait_for_timeout(450)
+        assert phone.library.empty() and not pasted
+        page.locator('#earlier').tap()
+        respond('list')
+        wait(lambda:page.locator('.summary').count()==PAGE+1)
+        page.locator('.summary').last.tap()
+        page.locator('#historyDone').tap()
+        page.wait_for_timeout(450)
+        assert phone.library.empty() and not pasted and 'Detailed notes.' not in page.content()
+        page.set_viewport_size({'width':320,'height':568})
+        screen('compact-ready')
+        history_button.tap()
+        respond('list')
+        preview.wait_for()
+        screen('compact-history')
+        preview.tap()
+        respond('paste')
+        page.get_by_text('Pasted on your PC.',exact=True).wait_for()
+        assert pasted==[records[-1]['text']]
+        page.keyboard.press('Escape')
+        page.set_viewport_size({'width':390,'height':844})
         bounds=[page.locator(k).bounding_box() for k in ('#action','#enter')]
         enter.tap()
         wait(lambda:len(enters)==1)
@@ -211,6 +269,7 @@ def check(engine,folder,output,light=False):
         assert len(bars)>40 and all(y>=0 and abs(y+h-102)<.001 for y,h in bars)
         assert max(h for y,h in bars)-min(h for y,h in bars)>20
         screen('live')
+        assert history_button.is_disabled()
         assert [page.locator(k).bounding_box() for k in ('#action','#enter')]==bounds
         assert page.locator('#neck').evaluate("e=>getComputedStyle(e).opacity==='1'")
         captured=phone.session
@@ -285,6 +344,7 @@ def check(engine,folder,output,light=False):
         page.locator('body.busy').wait_for()
         assert page.locator('#action').is_disabled()
         assert enter.is_disabled() and len(enters)==3
+        assert history_button.is_disabled()
         wait(lambda:page.evaluate(colors)==working)
         screen('settling')
         wait(lambda:page.evaluate(heights)==rest)
@@ -362,6 +422,7 @@ def check(engine,folder,output,light=False):
         page.locator('#leave').click()
         wait(lambda:not phone.connected)
         assert enter.is_hidden() and len(enters)==3
+        assert history_button.is_hidden() and pasted==[records[-1]['text']]
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         assert not errors,errors
         print(json.dumps(dict(browser=name,pcm_bytes=len(pcm),negative_auth=True,
