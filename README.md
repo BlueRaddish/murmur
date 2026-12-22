@@ -29,8 +29,12 @@ Pair the devices, choose the PC in the phone app and enable its link, then open
 Record from the phone or use the existing Ctrl+Win gestures. **Use PC microphone**
 in the setup panel restores local capture.
 
+The return arrow sends Enter to the focused PC app only when tapped, even
+while recording. Enable **Share transcription history** before connecting
+to browse previous takes. Tap once to paste or double-tap to read.
+
 The optional [Murmur Lab](docs/phone-microphone.md#trying-murmur-lab) APK
-adds a history browser and a shortcut to Promptify. Try the offline sample
+adds saved drafts and a shortcut to Promptify. Try the offline sample
 before choosing whether to share history over Bluetooth.
 
 See [Phone microphone](docs/phone-microphone.md) for builds and verification.

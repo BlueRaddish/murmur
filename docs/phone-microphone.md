@@ -31,7 +31,7 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.3.4 starts in dark mode. Tap the sun or moon at the top right
+Murmur Mic 0.4.0 starts in dark mode. Tap the sun or moon at the top right
 to switch between light and dark, even while recording. Android saves the
 preference separately for Mic and Lab. The browser remembers the choice at
 the same address when local storage is available. A new pairing port may
@@ -61,6 +61,32 @@ It triggers a short mint highlight and a 650 ms return to the saved palette.
 Idle on its own never confirms success. Starting again cancels the fade. With
 reduced motion enabled, the meter switches directly to the current state.
 
+## Manual Enter and History
+
+Windows 1.5.0 supports these controls in Mic, Lab and the browser. Focus the
+intended PC field before using them. The circular return arrow presses **Enter**
+once, even during a take. Record and Enter keep separate tap targets when the
+glass joins. Enter acts on what is already in the field. It never stops the mic
+or waits for untranscribed speech. Finish as many takes as you need, wait for
+the last text to appear, then tap Enter. Nothing sends Enter automatically.
+The PC declines Enter while processing, when Murmur itself has focus or when
+a modifier is held. Check the focused field if a tap is unconfirmed.
+
+To browse recent transcripts, check **Share transcription history for this
+connection** in Phone microphone before connecting or creating a browser QR
+code. For an existing link choose **Use PC microphone** first, then reconnect.
+The command-line equivalent for a paired device is
+`--connect-phone PAIRED_ADDRESS --share-phone-history`. Sharing ends on disconnect.
+
+While idle, open the paragraph icon beside Devices. Tap a preview once to paste
+the original into the focused PC app via the Windows clipboard. This replaces
+the clipboard just like ordinary dictation. Double-tap the same preview or
+choose **Read** for a scrollable transcript without pasting. The brief wait on a
+single tap lets the second tap cancel the paste. The PC resolves each entry ID
+against retained history and rejects expired or changed entries. Reading long
+entries fetches successive chunks. Pasting always uses the complete PC copy.
+A successful command confirms dispatch, not acceptance by the target app.
+
 ## Trying Murmur Lab
 
 Install the Lab APK alongside Murmur Mic. Its history icon opens a separate
@@ -72,16 +98,17 @@ The preview uses examples built into the app.
 2. On the PC select your paired phone and choose **Connect Lab + share history**.
 3. Open History on the phone. Select an entry to read it and any saved
    Promptify drafts. **Load earlier** fetches the next page. Long entries may
-   be shortened and are marked when truncated.
+   load in several parts. Very long saved prompts may be shortened and are marked.
 4. **Open Promptify on PC** selects the entry on the desktop. Starting a new
    draft still takes a separate action on the PC.
 5. To return, choose **Use PC microphone**, connect in Murmur Mic, then
    choose **Connect & use phone** on the PC.
 
 Lab uses a separate Bluetooth service ending in `45f2` and an explicit Lab
-handshake. Only that session can request history. The PC applies retention
+handshake. Lab shares history on connection and is the only client with
+access to saved prompts and the Open Promptify action. The PC applies retention
 before responding. The phone keeps the list in memory and hides real entries
-when leaving History. The regular app and browser have no history access.
+when leaving History.
 
 ## Browser setup
 
@@ -177,7 +204,12 @@ one take and verify the timer and audio continue without restarting. Check
 the picker and Lab history in light mode. Repeat with reduced motion and
 on a narrow browser viewport.
 
-Run `python tests/test_phone_library.py` for Lab access and retention checks.
+Run `python tests/test_phone_library.py` for sharing, Lab isolation, long
+transcript paging, full paste and retention checks. Use a scratch PC field
+for manual checks. Tap Enter once before and once during a recording, verify
+that the timer continues, and stop without an extra Enter. In History, double
+tap an entry, go back, then use Read. Neither should paste. Tap once for a
+single paste. Disconnect and confirm history stays hidden on an unshared link.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
 `python tests/test_murmur.py`, `tests/test_chord_delay.py`,
 `tests/test_plugins.py`, `tests/test_hub_integration.py`, `tests/test_window.py`
