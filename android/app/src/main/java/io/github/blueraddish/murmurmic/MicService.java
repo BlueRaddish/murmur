@@ -183,7 +183,7 @@ public class MicService extends Service {
             return true;
         } catch(RejectedExecutionException e) { clearLibrary(); return false; }
     }
-    private synchronized void receiveLibrary(Wire channel,JSONObject reply) {
+    synchronized void receiveLibrary(Wire channel,JSONObject reply) {
         if(channel==libraryLink() && libraryRequest!=null && libraryRequest.equals(reply.optString("request")))
             libraryReply=reply;
     }
