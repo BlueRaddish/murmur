@@ -10,6 +10,7 @@ python tests/test_overlay_color.py
 python tests/test_memory.py
 python tests/test_image_cache.py
 python tests/test_window.py
+python tests/test_phone_discovery.py
 python tests/test_phone_window.py
 python tests/test_ui_rules.py
 python tests/test_brand.py

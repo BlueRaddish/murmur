@@ -204,7 +204,9 @@ for theme in ("light", "dark"):
     win.motion = False
     win.go("plugins")
     pump(root)
-    assert list(win.nav) == ["history", "promptify", "plugins", "settings"]
+    assert list(win.nav) == ["history", "promptify", "plugins", "devices", "settings"]
+    key(win.win, "<Control-Key-5>")
+    assert win.view == "devices"
     key(win.win, "<Control-Key-3>")
     assert win.view == "settings"
     key(win.win, "<Control-Key-4>")
