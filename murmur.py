@@ -1454,19 +1454,13 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
 
     def open_phone(icon_=None, item=None):
         def show():
-            if holder["app"] is None:
-                return
-            from phone_window import PhoneWindow
-            panel = getattr(holder["app"], "phone_window", None)
-            if panel is None or not panel.window.winfo_exists():
-                panel = holder["app"].phone_window = PhoneWindow(root, holder["app"], cfg, on_save)
-            panel.window.deiconify()
-            panel.window.lift()
+            win.show()
+            win.go("devices")
         root.after(0, show)
 
     icon.menu = pystray.Menu(
         pystray.MenuItem("Open murmur", open_window, default=True),
-        pystray.MenuItem("Phone microphone…", open_phone),
+        pystray.MenuItem("External connections", open_phone),
         pystray.MenuItem("Start/stop recording", lambda i, it: holder["app"] and holder["app"].toggle()),
         pystray.MenuItem(lambda it: "Stop voice assistant" if plugins.active else "Start voice assistant",
                         lambda i, it: plugins.toggle(), enabled=lambda it: bool(cfg.get("voice_enabled"))),
@@ -1490,14 +1484,19 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
         holder["app"].plugins = plugins
         holder["app"].run()
         if connect_phone:
+            from phone_bluetooth import paired_devices
+            try:
+                paired = any(d["address"] == connect_phone.upper() for d in paired_devices())
+            except OSError as exc:
+                log(f"Bluetooth unavailable: {exc}")
+                paired = False
+
             def connect_paired():
-                from phone_window import PhoneWindow
+                from phone_window import session_for
                 app = holder["app"]
-                panel = app.phone_window = PhoneWindow(root, app, cfg, on_save)
-                panel.window.withdraw()
-                if any(d["address"] == connect_phone.upper() for d in panel.devices):
-                    panel.share_history.set(share_phone_history)
-                    panel.start_connection(connect_phone.upper())
+                if paired:
+                    panel = session_for(root, app, cfg, on_save)
+                    panel.start_connection(connect_phone.upper(), share=share_phone_history)
                     def report():
                         if panel.connecting:
                             root.after(250, report)

@@ -536,6 +536,8 @@ GLYPHS = {
     "sparkle": (("closed", ((8, 2), (9.6, 6.4), (14, 8), (9.6, 9.6), (8, 14), (6.4, 9.6), (2, 8), (6.4, 6.4))),),
     "options": (("line", ((2.5, 5.5), (13.5, 5.5))), ("line", ((2.5, 10.5), (13.5, 10.5))),
                 ("knob", (10, 5.5, 1.75)), ("knob", (6, 10.5, 1.75))),
+    "phone": (("closed", ((5, 2), (11, 2), (12, 3), (12, 13), (11, 14), (5, 14), (4, 13), (4, 3))),
+              ("line", ((7, 11.5), (9, 11.5)))),
     "plugin": (("line", ((5, 2), (5, 5))), ("line", ((11, 2), (11, 5))),
                ("line", ((3, 5), (13, 5))), ("line", ((4, 5), (4, 9), (8, 12), (12, 9), (12, 5))),
                ("line", ((8, 12), (8, 14)))),
@@ -1185,6 +1187,7 @@ class AppWindow:
         self.cfg = cfg
         self.on_save = on_save
         self.plugins = plugins
+        self.connections = None
         self._voice_seen = None
         self.scale = scale
         self.links = links or {}
@@ -1237,9 +1240,13 @@ class AppWindow:
         self.win.deiconify()
         self.win.lift()
         self.win.focus_force()
+        if self.view == "devices":
+            self.connections.open()
 
     def hide(self) -> None:
         self._cancel_reply()
+        if self.connections:
+            self.connections.leave()
         if self.win is not None:
             # no <Leave> is delivered to a withdrawn toplevel, so the wheel binding installed on
             # the root's "all" tag would outlive the window and scroll a canvas nobody can see
@@ -1329,7 +1336,8 @@ class AppWindow:
         content.grid_columnconfigure(0, weight=1)
         self.views = {}
         for name, build in (("history", self._build_history), ("promptify", self._build_promptify),
-                            ("plugins", self._build_plugins), ("settings", self._build_settings)):
+                            ("plugins", self._build_plugins), ("settings", self._build_settings),
+                            ("devices", self._build_devices)):
             f = tk.Frame(content, bg=p["layer"])
             f.grid(row=0, column=0, sticky="nsew")
             self.views[name] = f
@@ -1340,7 +1348,7 @@ class AppWindow:
         w.bind("<Control-Return>", lambda e: self.view == "promptify" and self._update())   # Update prompt
         # the views by number (the caps on the nav rows); Settings on the platform's Ctrl+, and
         # close on Ctrl+W (undrawn synonyms of the Settings row and Esc); the filter on Ctrl+F
-        for i, name in enumerate(("history", "promptify", "settings", "plugins"), 1):
+        for i, name in enumerate(("history", "promptify", "settings", "plugins", "devices"), 1):
             w.bind(f"<Control-Key-{i}>", lambda e, n=name: self.go(n))
         w.bind("<Control-comma>", lambda e: self.go("settings"))
         w.bind("<Control-w>", lambda e: self.hide())
@@ -1720,6 +1728,7 @@ class AppWindow:
         for i, (name, label, glyph) in enumerate((("history", "History", "history"),
                                                   ("promptify", "Promptify", "sparkle"),
                                                   ("plugins", "Plugins", "plugin"),
+                                                  ("devices", "Devices", "phone"),
                                                   ("settings", "Settings", "options"))):
             y, tag = y0 + i * (h + px(SP[0])), "nav_" + name
             self.nav[name] = row = dict(y=y, glyph=glyph, state="idle")
@@ -1730,7 +1739,7 @@ class AppWindow:
                                          font=F["body"], fill=p["muted"], tags=(tag,))
             row["caps"] = tuple(s.create_text(x + cx + cw // 2, y + h // 2, text=text, font=F["mono9"],
                                               fill=p["muted"], tags=(tag, "cap"))
-                                for cx, cw, text in ((x_d, wd, str({"plugins": 4, "settings": 3}.get(name, i + 1))),
+                                for cx, cw, text in ((x_d, wd, str({"plugins": 4, "settings": 3, "devices": 5}.get(name, i + 1))),
                                                     (x_c, wc, "Ctrl")))
             self._nav_img(name, "sel")                   # rendered now, not on the first switch
             s.tag_bind(tag, "<Button-1>", lambda e, n=name: self.go(n))
@@ -1884,7 +1893,7 @@ class AppWindow:
         Measured: 16-25 ms against 90-160 ms for grid_remove/grid, which re-laid the whole
         subtree out on every switch. The Promptify pane is rebuilt only when what it shows has
         changed (`p_memo`). Covered views are still in Tk's focus ring, so `_tab` keeps Tab
-        inside the shown view. The nav: four `itemconfigure` rows and the bar's `coords` (or
+        inside the shown view. The nav: five `itemconfigure` rows and the bar's `coords` (or
         one `after` that starts its slide) - nothing else is added to a switch."""
         if name != "promptify":
             self._cancel_reply()
@@ -1908,6 +1917,10 @@ class AppWindow:
             if self._pane_key(state) != self.p_memo:
                 self._show(state)
         self.views[name].tkraise()
+        if name == "devices":
+            self.connections.open()
+        elif self.connections:
+            self.connections.leave()
         if lst is not None:                    # named like every job, so `_rebuild` cancels it
             self.jobs["show_sel"] = self.win.after_idle(lst.show_sel)
 
@@ -2478,6 +2491,10 @@ class AppWindow:
             self.plugins.retry_command()
 
     # --- settings view -----------------------------------------------------------------------
+    def _build_devices(self, f) -> None:
+        from phone_window import ConnectionPane
+        self.connections = ConnectionPane(self, f)
+
     def _build_settings(self, f) -> None:
         """Title row, the scroll-only rule at 56, the groups in a body canvas from 64 (the
         Promptify pane's `_scroller`)."""
@@ -2638,9 +2655,6 @@ class AppWindow:
         self.v_mic = tk.StringVar(value=sel or names[0])
         self._combo(self.r_mic, self.v_mic, names, self._set_mic)
 
-        r_phone = _Row(self, g, "Phone microphone", "Android via Bluetooth or a browser over local Wi-Fi")
-        _Btn(self, r_phone.right, "Set up…", self._open_phone).f.pack(side="right")
-
         self.r_model = _Row(self, g, "Model", "Bigger is slower and more accurate · applies after restart")
         self.v_model = tk.StringVar(value=self.cfg.get("model", MODELS[0]))
         self._combo(self.r_model, self.v_model, MODELS, self._set_model, font=self.mf["mono"])
@@ -2649,17 +2663,6 @@ class AppWindow:
         self.e_lang = self._entry(self.r_lang.right, self.cfg.get("language") or "", 6,
                                   self.F["body"], self._set_lang, w=W_FIELD, placeholder="auto")
         self.e_lang.master.pack(side="right")
-
-    def _open_phone(self):
-        app = self.get_app()
-        if app is None:
-            return
-        from phone_window import PhoneWindow
-        panel = getattr(app, "phone_window", None)
-        if panel is None or not panel.window.winfo_exists():
-            panel = app.phone_window = PhoneWindow(self.root, app, self.cfg, self.on_save)
-        panel.window.deiconify()
-        panel.window.lift()
 
     def _history_group(self, parent) -> None:
         g = self._group(parent, "History")
@@ -2978,7 +2981,7 @@ class AppWindow:
         c.bind("<Right>", lambda e: set_(val[0] + 0.01, True))
         paint()
 
-    def _toggle(self, parent, value, key="haze", on_change=None) -> None:
+    def _toggle(self, parent, value, key="haze", on_change=None, *, persist=True) -> None:
         """36 x 20. Off: the ground with a `stroke_field` hairline round it and a 12 px `muted`
         knob (ink under the pointer); on: a `ring` track (a touch of ink under the pointer)
         with a 14 px white knob. A flip slides the knob in three frames (t = 0, .5, 1, 33 ms
@@ -3018,11 +3021,13 @@ class AppWindow:
 
         def toggle(*_):
             on[0] = not on[0]
-            self.cfg[key] = on[0]
+            if persist:
+                self.cfg[key] = on[0]
             self._cancel(("toggle", key))
             steps = (0.0, 0.5, 1.0) if on[0] else (1.0, 0.5, 0.0)
             slide(steps if self.motion else steps[-1:])
-            self.save()
+            if persist:
+                self.save()
             if on_change:
                 on_change()
 
@@ -4064,6 +4069,8 @@ class AppWindow:
         close")."""
         if self.reply_capture:
             self._cancel_reply()
+            return
+        if self.view == "devices" and self.connections.back():
             return
         if self.view == "promptify":
             if self.sheet_open:

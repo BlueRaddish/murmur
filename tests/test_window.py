@@ -193,7 +193,7 @@ assert pix(sel, 0, 0) == pix(idle, 0, 0) and abs(pix(idle, 0, 0)[0] - W.rgb(win.
 assert pix(idle, px_(60), px_(4)) != W.rgb(win.pal["sub"](win.pal["base"])) or pix(idle, px_(60), px_(5)) != W.rgb(win.pal["sub"](win.pal["base"]))
 assert pix(sel, w_pill - px_(8) - wd // 2, px_(W.H_NAV) // 2) == W.rgb(win.pal["ctl"]) == pix(idle, w_pill - px_(8) - wd // 2, px_(W.H_NAV) // 2)   # the digit's cap
 assert any(pix(sel, px_(12) + dx, px_(18) + dy) == W.rgb(win.pal["ink"]) for dx in range(px_(16)) for dy in range(-px_(6), px_(7)))   # the icon, in ink
-for i, name in enumerate(("history", "promptify", "settings"), 1):
+for i, name in enumerate(("history", "promptify", "settings", "plugins", "devices"), 1):
     caps = [side.itemcget(c, "text") for c in win.nav[name]["caps"]]
     assert caps == [str(i), "Ctrl"] and all(side.type(c) == "text" for c in win.nav[name]["caps"]), caps
     x_digit, x_ctrl = (side.coords(c)[0] for c in win.nav[name]["caps"])

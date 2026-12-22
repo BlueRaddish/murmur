@@ -191,7 +191,7 @@ class Companion:
     def begin(self,on_audio):
         with self.lock:
             if not self.connected:
-                raise RuntimeError('Connect your phone in Phone microphone first')
+                raise RuntimeError('Connect your phone in Devices → External connections first')
             if self.session is not None:
                 raise RuntimeError('The previous phone recording is still finishing')
             self.session = uuid.uuid4()

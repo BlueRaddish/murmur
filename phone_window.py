@@ -1,80 +1,34 @@
-"""Small native setup surface; device work stays off the Tk event thread."""
+"""Companion session and the Devices view inside Murmur's desktop window."""
 import os
+import queue
 import threading
 import tkinter as tk
-from tkinter import ttk
-from phone_bluetooth import paired_devices
 
-class PhoneWindow:
-    def __init__(self,root,app,cfg,on_save):
-        self.app,self.cfg,self.on_save = app,cfg,on_save
-        self.window = w = tk.Toplevel(root)
-        w.title('Murmur · Phone microphone')
-        w.geometry('660x600')
-        w.minsize(620,580)
+from phone_bluetooth import companion_devices
+from window import _Btn, _Row, H_CTL, PAD_TOP, SP, ellipsize
+
+
+def session_for(root, app, cfg, on_save):
+    # Keep the transport independent of any visible pane or theme rebuild.
+    if not hasattr(app, 'phone_session'):
+        app.phone_session = PhoneSession(root, app, cfg, on_save)
+    return app.phone_session
+
+
+class PhoneSession:
+    def __init__(self, root, app, cfg, on_save):
+        self.root, self.app, self.cfg, self.on_save = root, app, cfg, on_save
         self.result = None
         self.connecting = False
         self.connection_generation = 0
-        self.devices = []
-        self.web_dialog = None
         self.browser = None
-        body = ttk.Frame(w,padding=24)
-        body.pack(fill='both',expand=True)
-        ttk.Label(body,text='Phone microphone',font=('Segoe UI',20,'bold')).pack(anchor='w')
-        ttk.Label(body,text='Use Android over Bluetooth or a browser on the same Wi-Fi.',font=('Segoe UI',11),wraplength=540).pack(anchor='w',pady=(8,16))
-        self.state = tk.StringVar(value=app.phone.status)
-        ttk.Label(body,textvariable=self.state,wraplength=535).pack(anchor='w',fill='x',pady=(0,14))
-        self.choice = ttk.Combobox(body,state='readonly')
-        self.choice.pack(fill='x')
-        self.share_history = tk.BooleanVar(value=False)
-        self.share_check = ttk.Checkbutton(body,text='Share transcription history for this connection',
-                                           variable=self.share_history)
-        self.share_check.pack(anchor='w',pady=(8,0))
-        buttons = ttk.Frame(body)
-        buttons.pack(fill='x',pady=12)
-        self.connect_button = ttk.Button(buttons,text='Connect & use phone',command=self.connect)
-        self.connect_button.pack(side='left')
-        self.disconnect_button = ttk.Button(buttons,text='Use PC microphone',command=self.use_pc)
-        self.disconnect_button.pack(side='left',padx=8)
-        ttk.Button(buttons,text='Refresh',command=self.refresh).pack(side='right')
-        ttk.Button(body,text='Windows Bluetooth settings',command=lambda:os.startfile('ms-settings:bluetooth')).pack(anchor='w')
-        ttk.Label(body,text='1. Pair the phone and PC in Bluetooth settings.\n2. In Murmur Mic, choose this PC and tap Connect.\n3. Connect here. The phone can press Enter in the focused app.\nWith sharing on, it can read and paste saved transcripts.',wraplength=535,justify='left').pack(anchor='w',pady=(15,0))
-        self.web_button = ttk.Button(body,text='iPhone, iPad or other browser over Wi-Fi…',command=self.browser_setup)
-        self.web_button.pack(anchor='w',pady=(14,0))
-        self.lab_button = ttk.Button(body,text='Connect Lab + share history',command=lambda:self.connect(lab=True))
-        self.lab_button.pack(anchor='w',pady=(12,0))
-        ttk.Label(body,text='Murmur Lab can read retained transcripts and saved prompts on this PC until you disconnect. Only use it on your own paired phone.',wraplength=545).pack(anchor='w',pady=(4,0))
-        self.refresh()
-        w.protocol('WM_DELETE_WINDOW',w.withdraw)
-        w.after(200,self.tick)
-
-    def refresh(self):
-        try:
-            self.devices = paired_devices()
-            labels = [d['name']+'  ·  '+d['address'] for d in self.devices]
-            self.choice.configure(values=labels)
-            if labels:
-                address = self.cfg.get('phone_address','')
-                self.choice.current(next((i for i,d in enumerate(self.devices) if d['address']==address),0))
-            else:
-                self.choice.set('No paired devices — pair your Android phone first')
-        except Exception as exc:
-            self.app.phone._status(str(exc))
+        self.address = cfg.get('phone_address', '')
+        self.error = ''
 
     def available(self):
         return not (self.app.recording or self.app.pending or getattr(self.app,'_capture_starting',False) or getattr(self.app,'_preparing',None) or getattr(self.app,'chord_arming',None))
 
-    def connect(self,lab=False):
-        if not self.available():
-            self.app.phone._status('Finish the current dictation before changing microphone.')
-            return
-        index = self.choice.current()
-        if not 0 <= index < len(self.devices) or self.connecting:
-            return
-        address = self.devices[index]['address']
-        self.start_connection(address,lab=lab)
-
-    def start_connection(self,address,browser=None,lab=False):
+    def start_connection(self,address,browser=None,lab=False,share=False):
         if self.connecting or self.app.phone.connected or not self.available():
             self.app.phone._status('Finish dictation and disconnect the other phone first.')
             return
@@ -82,8 +36,8 @@ class PhoneWindow:
         self.connecting = True
         self.connection_generation += 1
         generation = self.connection_generation
-        share = self.share_history.get()
-        self.share_history.set(False)
+        self.address = address
+        self.error = ''
         def work():
             try:
                 self.app.phone.connect(address,(lambda:browser) if browser else None,
@@ -94,99 +48,20 @@ class PhoneWindow:
                 if generation == self.connection_generation:
                     self.result = (False,str(exc))
         threading.Thread(target=work,daemon=True).start()
+        self.root.after(100, self.tick)
+        return True
 
-    def browser_setup(self):
-        if self.web_dialog and self.web_dialog.winfo_exists():
-            self.web_dialog.lift()
+    def cancel(self):
+        if not self.connecting:
             return
-        from phone_web import BrowserStream,local_addresses,tls_identity
-        from tkinter import filedialog
-        import shutil
-        import qrcode
-        from PIL import ImageTk
-        dialog = self.web_dialog = tk.Toplevel(self.window)
-        dialog.title('Murmur · Browser microphone')
-        dialog.transient(self.window)
-        panel = ttk.Frame(dialog,padding=20)
-        panel.pack(fill='both',expand=True)
-        ttk.Label(panel,text='Connect over Wi-Fi',font=('Segoe UI',17,'bold')).pack(anchor='w')
-        def hint(text):
-            label = ttk.Label(panel,text=text,wraplength=485,justify='left')
-            label.pack(anchor='w',pady=(8,6))
-            return label
-        hint('Choose this PC’s address on a trusted network shared with your device.')
-        hosts = local_addresses()
-        choice = ttk.Combobox(panel,values=hosts,state='readonly')
-        choice.pack(fill='x')
-        if hosts:
-            choice.current(0)
-        hint('First use on this address: save the public certificate and transfer it privately. On iPhone or iPad, install the profile, then enable only this certificate in Settings → General → About → Certificate Trust Settings. Remove it when no longer needed.')
-        buttons = ttk.Frame(panel)
-        buttons.pack(anchor='w')
-        message = hint('Scan the private QR code in your camera and open it in Safari. Keep the page visible while recording.' if hosts else 'Connect this PC to a local network and reopen this panel.')
-        qr = ttk.Label(panel)
-        qr.pack()
-        def export():
-            path = filedialog.asksaveasfilename(parent=dialog,initialfile='Murmur Mic.cer',defaultextension='.cer',filetypes=[('Public certificate','*.cer')])
-            if not path:
-                return
-            try:
-                import hashlib
-                _,public = tls_identity(choice.get(),BrowserStream().folder)
-                shutil.copyfile(public,path)
-                message.configure(text='Public certificate saved. Verify SHA-256 before trusting it.\n'+hashlib.sha256(public.read_bytes()).hexdigest())
-            except Exception as exc:
-                message.configure(text=str(exc))
-        def begin():
-            if not self.available() or self.connecting or self.app.phone.connected:
-                message.configure(text='Finish dictation and disconnect the other phone first.')
-                return
-            browser = BrowserStream()
-            self.start_connection(choice.get(),browser)
-            choice.configure(state='disabled')
-            start.configure(state='disabled')
-            save.configure(state='disabled')
-            message.configure(text='Preparing a private link…')
-            def check():
-                if not dialog.winfo_exists():
-                    return
-                if not self.connecting:
-                    if self.app.phone.connected:
-                        dialog.destroy()
-                        return
-                    message.configure(text=self.app.phone.status)
-                    qr.configure(image='')
-                    start.configure(state='normal')
-                    save.configure(state='normal')
-                    choice.configure(state='readonly')
-                    return
-                url = browser.url
-                if url and not getattr(qr,'image',None):
-                    code = qrcode.QRCode(box_size=5,border=4)
-                    code.add_data(url)
-                    qr.image = ImageTk.PhotoImage(code.make_image().get_image(),master=dialog)
-                    qr.configure(image=qr.image)
-                    message.configure(text='Scan to connect within 5 minutes. Keep this code private and the browser page visible while recording.')
-                dialog.after(150,check)
-            qr.image = None
-            check()
-        save = ttk.Button(buttons,text='Save public certificate…',command=export)
-        save.pack(side='left')
-        start = ttk.Button(buttons,text='Create one-time QR code',command=begin)
-        start.pack(side='left',padx=8)
-        if not hosts:
-            save.configure(state='disabled')
-            start.configure(state='disabled')
-        def dismiss():
-            if self.connecting and self.browser is not None:
-                self.connection_generation += 1
-                self.connecting = False
-                self.result = None
-                self.app.phone.close()
-                self.app.phone._status('Browser link cancelled')
-            dialog.destroy()
-        dialog.protocol('WM_DELETE_WINDOW',dismiss)
-        ttk.Button(panel,text='Close',command=dismiss).pack(pady=(6,0))
+        if self.app.phone.connected and not self.available():
+            self.app.phone._status('Finish dictation before disconnecting.')
+            return
+        self.connection_generation += 1
+        self.connecting = False
+        self.result = None
+        self.app.phone.close()
+        self.app.phone._status('Connection cancelled')
 
     def use_pc(self):
         if not self.app.ctl.acquire(blocking=False):
@@ -205,13 +80,14 @@ class PhoneWindow:
             self.app.recorder = module.Recorder(self.cfg.get('mic'))
             self.cfg['phone_enabled'] = False
             self.on_save(self.cfg)
+            self.error = ''
             self.app.phone._status('PC microphone selected')
         finally:
             self.app.ctl.release()
 
     def tick(self):
-        if not self.window.winfo_exists():
-            return
+        if self.connecting and self.result is None:
+            self.root.after(100, self.tick)
         if self.result is not None:
             okay,value = self.result
             self.result = None
@@ -243,12 +119,334 @@ class PhoneWindow:
                     if acquired:
                         self.app.ctl.release()
             else:
+                self.error = value
                 self.app.phone._status(value)
-        self.share_check.configure(state='disabled' if self.connecting or self.app.phone.connected else 'normal')
-        prefix = 'Lab · History shared  /  ' if self.app.phone.lab else 'History shared  /  ' if self.app.phone.share_history else ''
-        self.state.set(prefix+self.app.phone.status)
-        self.lab_button.configure(state='normal' if self.devices and not self.connecting and not self.app.phone.connected else 'disabled')
-        self.web_button.configure(state='disabled' if self.connecting or self.app.phone.connected else 'normal')
-        self.connect_button.configure(state='normal' if self.devices and not self.connecting and not self.app.phone.connected else 'disabled')
-        self.disconnect_button.configure(state='normal' if self.cfg.get('phone_enabled') or self.connecting or self.app.phone.connected else 'disabled')
-        self.window.after(200,self.tick)
+
+
+class ConnectionPane:
+    """Scan only when requested or first shown. Keep connection work off Tk."""
+
+    def __init__(self, ui, frame):
+        self.ui = ui
+        self.session = None
+        self.active = self.more = self.share = self.scanning = False
+        self.page = 'devices'
+        self.devices = []
+        self.scan_error = ''
+        self.scans = queue.SimpleQueue()
+        self.snapshot = None
+        self.host = tk.StringVar(master=frame)
+        self.hosts = []
+        p, px = ui.pal, ui.px
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(2, weight=1)
+        head = tk.Frame(frame, bg=p['layer'], height=px(H_CTL))
+        head.grid(row=0, column=0, sticky='ew', padx=px(SP[3]), pady=(px(PAD_TOP), px(SP[1])))
+        head.pack_propagate(False)
+        tk.Label(head, text='External connections', font=ui.F['title'], fg=p['ink'],
+                 bg=p['layer'], bd=0, padx=0, pady=0).pack(side='left')
+        self.refresh = _Btn(ui, head, 'Refresh', self.scan)
+        self.refresh.f.pack(side='right')
+        rule = ui.hairline(frame, color=p['layer'])
+        rule.grid(row=1, column=0, sticky='ew')
+        box = tk.Frame(frame, bg=p['layer'])
+        box.grid(row=2, column=0, sticky='nsew')
+        self.canvas, _, inner = ui._scroller(box, rule)
+        self.body = tk.Frame(inner, bg=p['layer'])
+        self.body.pack(fill='x', padx=px(SP[0]))
+
+    def open(self):
+        if self.active:
+            return
+        self.active = True
+        self.poll()
+
+    def leave(self):
+        if not self.active:
+            return
+        self.active = False
+        self.ui._cancel('connections')
+        if self.session and self.session.browser and self.session.connecting:
+            self.session.cancel()
+        self.page = 'devices'
+        self.share = self.more = False
+        self.snapshot = None
+        self.qr_image = None
+        for child in self.body.winfo_children():
+            child.destroy()
+
+    def scan(self, *, cached_only=False):
+        if self.scanning or not self.session:
+            return
+        self.scanning = True
+        self.scan_error = ''
+        def work():
+            try:
+                self.scans.put((companion_devices(), cached_only, ''))
+                if not cached_only:
+                    self.scans.put((companion_devices(inquiry=True), True, ''))
+            except Exception as exc:
+                self.scans.put((None, True, str(exc)))
+        threading.Thread(target=work, daemon=True).start()
+        self.refresh.enable(False)
+        self.refresh.text('Scanning…')
+
+    def poll(self):
+        if not self.active:
+            return
+        app = self.ui.get_app()
+        if not self.session and app is not None:
+            self.session = session_for(self.ui.root, app, self.ui.cfg, self.ui.on_save)
+        if self.session:
+            while not self.scans.empty():
+                devices, done, self.scan_error = self.scans.get_nowait()
+                if devices is not None:
+                    self.devices = sorted(devices, key=lambda d: (
+                        d['address'] != self.ui.cfg.get('phone_address'), not d['paired'],
+                        not d['nearby'], d['name'].casefold()))
+                self.scanning = not done
+            s = self.session
+            phone = app.phone
+            if self.snapshot is None or (self.was_linked and not phone.connected):
+                self.scan(cached_only=s.connecting or phone.connected)
+            self.was_linked = phone.connected
+            if phone.connected and not s.connecting:
+                self.page = 'devices'
+                self.share = self.more = False
+            if self.signature() != self.snapshot:
+                self.render()
+            if self.page == 'wifi' and s.connecting and s.browser and s.browser.url and not self.qr_image:
+                self.show_qr(s.browser.url)
+        self.ui.jobs['connections'] = self.ui.win.after(200, self.poll)
+
+    def signature(self):
+        s = self.session
+        phone = s.app.phone
+        # A late Bluetooth inquiry must not replace an open Wi-Fi form or QR.
+        scan = (self.devices, self.scanning, self.scan_error) if self.page != 'wifi' else None
+        return (self.page, self.more, scan, s.connecting, phone.connected, phone.status,
+                s.error, s.cfg.get('phone_enabled'))
+
+    def change(self, page):
+        self.share = False
+        self.session.error = ''
+        if page == 'wifi':
+            from phone_web import local_addresses
+            try:
+                self.hosts = local_addresses()
+            except OSError:
+                self.hosts = []
+            self.host.set(self.hosts[0] if self.hosts else '')
+        self.page = page
+        self.canvas.yview_moveto(0)
+        self.render()
+
+    def back(self):
+        if self.page == 'devices':
+            if self.more:
+                self.more = False
+                self.render()
+                return True
+            return False
+        if self.session.connecting:
+            self.session.cancel()
+        self.change('devices')
+        return True
+
+    def start(self, address, browser=None):
+        if self.session.start_connection(address, browser, lab=self.page == 'lab', share=self.share):
+            self.share = False
+        self.render()
+
+    def render(self):
+        ui, s = self.ui, self.session
+        phone = s.app.phone
+        self.snapshot = self.signature()
+        focus = ui.win.focus_get()
+        history_focus = focus is not None and focus is ui.ctl.get('share_history')
+        old = next((k for k, b in getattr(self, 'actions', {}).items() if b.f is focus), None)
+        for child in self.body.winfo_children():
+            child.destroy()
+        self.actions = {}
+        self.qr_image = None
+        self.refresh.f.pack_forget()
+        if self.page == 'wifi':
+            self.wifi()
+        elif s.connecting or phone.connected:
+            name = next((d['name'] for d in self.devices if d['address'] == s.address), None)
+            if not name:
+                name = 'Browser over Wi-Fi' if s.browser else s.address or 'Companion app'
+            group = ui._voice_group(self.body, 'Companion app', first=True)
+            status = 'Connecting…' if s.connecting else 'Connected'
+            if phone.lab:
+                status += ' · Murmur Lab'
+            row = self.device_row(group, name, status)
+            if s.connecting:
+                self.action(row.right, 'Cancel', s.cancel)
+            else:
+                self.action(row.right, 'Use PC microphone', s.use_pc)
+                _Row(ui, group, 'Transcription history', 'Shared for this connection' if phone.share_history
+                     else 'Private · reconnect to share')
+            if 'Finish' in phone.status or 'Retrying' in phone.status:
+                self.note(phone.status)
+        else:
+            self.refresh.f.pack(side='right')
+            self.refresh.text('Scanning…' if self.scanning else 'Refresh')
+            self.refresh.enable(not self.scanning)
+            self.bluetooth()
+        if old in self.actions:
+            self.actions[old].f.focus_set()
+        elif history_focus and ui.ctl['share_history'].winfo_exists():
+            ui.ctl['share_history'].focus_set()
+
+    def action(self, parent, text, command, key=None, kind='secondary'):
+        button = _Btn(self.ui, parent, text, command, kind=kind)
+        button.f.pack(side='right')
+        self.actions[key or text] = button
+        return button
+
+    def note(self, text, error=False):
+        ui = self.ui
+        label = ui._line(self.body, text, 'meta', pady=(ui.px(10), 0),
+                         fg=ui.pal['danger_text'] if error else None)
+        label.pack_configure(padx=ui.cpad)
+        return label
+
+    def device_row(self, group, name, desc):
+        ui = self.ui
+        row = _Row(ui, group, name, desc)
+        row.left.bind('<Configure>', lambda e: row.label.configure(
+            text=ellipsize(ui.mf['body'], name, e.width)), add='+')
+        return row
+
+    def bluetooth(self):
+        ui, s = self.ui, self.session
+        lab = self.page == 'lab'
+        if lab:
+            self.back_button()
+        group = ui._voice_group(self.body, 'Murmur Lab' if lab else 'Companion app', first=True)
+        devices = [d for d in self.devices if d['paired'] or not lab]
+        if not devices:
+            if self.scanning:
+                _Row(ui, group, 'Looking for phones…', 'Make sure Bluetooth is on.')
+            else:
+                row = _Row(ui, group, 'No phones found', 'Pair your Android phone, then refresh.')
+                self.action(row.right, 'Pair in Windows', self.pair)
+        for device in devices:
+            address, name = device['address'], device['name'] or 'Android phone'
+            desc = 'Bluetooth · ' + ('Nearby' if device['nearby'] else 'Paired')
+            if not device['paired']:
+                desc = 'Pair this phone in Windows first'
+            if any(other != device and other['name'] == device['name'] for other in devices):
+                desc += ' · ' + address
+            row = self.device_row(group, name, desc)
+            cmd = (lambda a=address: self.start(a)) if device['paired'] else self.pair
+            label = ('Connect and share' if lab else 'Connect') if device['paired'] else 'Pair in Windows'
+            button = self.action(row.right, label, cmd, address)
+            for w in (row.label, row.desc, row.left, row.head, row.frame, row.right.master):
+                w.configure(cursor='hand2')
+                w.bind('<Button-1>', lambda e, b=button: b.cmd() if b.on else None)
+        if lab:
+            self.note('Connecting Lab shares saved transcripts and prompts until you disconnect.')
+        else:
+            self.history_option(group)
+        if s.error or 'Finish' in s.app.phone.status:
+            self.note(s.error or s.app.phone.status, True)
+        elif s.cfg.get('phone_enabled') and not lab:
+            self.note('Phone disconnected. Reconnect or switch to the PC microphone.')
+        elif devices:
+            self.note('Tap Connect in Murmur Mic first. Your phone can send Enter to the active PC app.' if not lab else
+                      'Tap Connect in Murmur Lab on your phone first.')
+        if self.scan_error:
+            self.note(self.scan_error, True)
+        bar = self.bar()
+        if s.cfg.get('phone_enabled'):
+            self.action(bar, 'Use PC microphone', s.use_pc)
+        if lab:
+            return
+        def expand():
+            self.more = not self.more
+            self.render()
+        toggle = self.action(bar, 'Fewer options' if self.more else 'More options', expand, 'more', 'text')
+        toggle.f.pack_configure(side='left')
+        if self.more:
+            other = ui._voice_group(self.body, 'Other connections')
+            row = _Row(ui, other, 'Browser over Wi-Fi', 'iPhone, iPad or another device on this network')
+            self.action(row.right, 'Set up Wi-Fi', lambda: self.change('wifi'))
+            row = _Row(ui, other, 'Murmur Lab', 'Test the companion with saved prompts')
+            self.action(row.right, 'Open Lab', lambda: self.change('lab'))
+            if devices:
+                row = _Row(ui, other, 'Pair a new phone')
+                self.action(row.right, 'Pair in Windows', self.pair)
+
+    def history_option(self, group):
+        row = _Row(self.ui, group, 'Share transcription history', 'Read and paste saved transcripts for this connection only')
+        def toggle():
+            self.share = not self.share
+        self.ui._toggle(row.right, self.share, key='share_history', on_change=toggle, persist=False)
+
+    def pair(self):
+        try:
+            os.startfile('ms-settings:bluetooth')
+        except OSError as exc:
+            self.note(str(exc), True)
+
+    def bar(self):
+        bar = tk.Frame(self.body, bg=self.body['bg'])
+        bar.pack(fill='x', padx=self.ui.px(12), pady=self.ui.px(8))
+        return bar
+
+    def back_button(self):
+        button = self.action(self.bar(), '‹ Back', self.back, kind='text')
+        button.f.pack_configure(side='left')
+
+    def wifi(self):
+        from phone_web import BrowserStream
+        ui, s = self.ui, self.session
+        self.back_button()
+        group = ui._voice_group(self.body, 'Browser over Wi-Fi', first=True)
+        if s.connecting:
+            self.message = self.note('Preparing a private link…')
+            self.qr = tk.Label(self.body, bg=self.body['bg'], bd=0)
+            self.qr.pack(pady=ui.px(12))
+            self.action(self.bar(), 'Cancel', s.cancel)
+            return
+        if not self.hosts:
+            _Row(ui, group, 'No network address', 'Join the same Wi-Fi network as your phone.')
+            self.action(self.bar(), 'Retry', lambda: self.change('wifi'))
+            return
+        row = _Row(ui, group, 'PC address', 'Use a trusted network shared with your phone')
+        ui._combo(row, self.host, self.hosts, lambda: None, restart=False)
+        row = _Row(ui, group, 'First connection', 'Transfer this certificate privately and verify its fingerprint. '
+                   'On iPhone, install the profile, then enable it in Settings → General → About → Certificate Trust Settings.')
+        self.action(row.right, 'Save certificate…', self.export)
+        self.history_option(group)
+        self.action(self.bar(), 'Create one-time QR code', lambda: self.start(self.host.get(), BrowserStream()))
+        error = s.error or (s.app.phone.status if 'Finish' in s.app.phone.status else '')
+        self.message = self.note(error, bool(error))
+
+    def show_qr(self, url):
+        import qrcode
+        from PIL import ImageTk
+        code = qrcode.QRCode(box_size=4, border=4)
+        code.add_data(url)
+        self.qr_image = ImageTk.PhotoImage(code.make_image().get_image(), master=self.ui.win)
+        self.qr.configure(image=self.qr_image)
+        self.message.configure(text='Scan within 5 minutes. Keep the code private and the browser visible while recording.')
+
+    def export(self):
+        from tkinter import filedialog
+        from phone_web import BrowserStream, tls_identity
+        import hashlib
+        import shutil
+        path = filedialog.asksaveasfilename(parent=self.ui.win, initialfile='Murmur Mic.cer',
+                                             defaultextension='.cer', filetypes=[('Public certificate', '*.cer')])
+        if path:
+            try:
+                _, public = tls_identity(self.host.get(), BrowserStream().folder)
+                shutil.copyfile(public, path)
+                result = 'Public certificate saved. Verify SHA-256 before trusting it.\n' + hashlib.sha256(public.read_bytes()).hexdigest()
+            except Exception as exc:
+                result = str(exc)
+            if self.message.winfo_exists():
+                self.message.configure(text=result)
