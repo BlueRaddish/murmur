@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
         name.setAutoSizeTextTypeUniformWithConfiguration(12,compact?16:19,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        if(BuildConfig.LAB) {
+        {
             history=icon("History",R.drawable.ic_history);
             history.setOnClickListener(v->startActivity(new Intent(this,HistoryActivity.class)));
             header.addView(history,dp(48),dp(48));
@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
         devices.setEnabled(!locked);
         devices.setColorFilter(live?muted:linked?tint:ink);
         devices.setBackground(ripple(linked&&!live?theme.soft:paper,ink,48));
-        if(history!=null) { history.setEnabled(!locked); history.setAlpha(locked?.5f:1f); }
+        history.setEnabled(!locked && !busy); history.setAlpha(locked || busy?.5f:1f);
         clock.setVisibility(live || (busy && clock.length()>0)?View.VISIBLE:View.GONE);
         state.setTextSize(live || busy?18:getResources().getConfiguration().screenWidthDp<340?23:27);
         state.setTextColor(live || busy?tint:ink);

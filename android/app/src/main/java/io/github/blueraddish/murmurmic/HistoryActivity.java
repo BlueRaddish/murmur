@@ -11,7 +11,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.*;
@@ -19,7 +21,7 @@ import java.text.DateFormat;
 import java.util.*;
 import org.json.*;
 
-/** An explicit, read-only look at one connected PC's history. No local database. */
+/** Session-only history. Only the PC resolves a row's ID into the original text to paste. */
 public final class HistoryActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayList<JSONObject> rows=new ArrayList<>();
@@ -34,10 +36,14 @@ public final class HistoryActivity extends Activity {
     private int nextOffset,firstRow,rowTop;
     private long deadline;
     private boolean samples,details,more;
+    private String pendingTap,secondTap;
+    private boolean scrolling;
+    private int detailOffset;
+    private StringBuilder transcript;
+    private JSONObject firstChunk;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if(!BuildConfig.LAB) { finish(); return; }
         RecorderTheme theme=new RecorderTheme(this);
         ink=theme.ink; muted=theme.muted; paper=theme.paper;
         accent=theme.accent; soft=theme.soft; onAccent=theme.onAccent;
@@ -119,15 +125,62 @@ public final class HistoryActivity extends Activity {
         notice.setText(message);
         notice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
     }
+    private String listHint() {
+        if(samples) return "Sample history  ·  Offline preview";
+        return MicService.canPaste?"Tap to paste on your PC. Double-tap to read.":"Tap a transcript to read it.";
+    }
+    private void cancelTap() {
+        main.removeCallbacks(paste);
+        pendingTap=secondTap=null;
+    }
+    // Cancel at the start of a second gesture, not when the second UP arrives.
+    // Even a slow release or a drag across another row must block the first paste.
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        switch(event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                String previous=pendingTap;
+                cancelTap();
+                secondTap=previous;
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_CANCEL:
+                cancelTap();
+                break;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+    private final Runnable paste=()->{
+        String id=pendingTap;
+        cancelTap();
+        if(id==null || samples || details || request!=null || scrolling || !hasWindowFocus()
+                || isFinishing() || MicService.recording || !MicService.canPaste
+                || link==null || link!=MicService.libraryLink()) return;
+        query("paste",id);
+    };
+    private void choose(JSONObject entry,boolean read) {
+        String id=entry.optString("id");
+        boolean twice=id.equals(secondTap) || id.equals(pendingTap);
+        cancelTap();
+        if(details || request!=null || isFinishing() || !hasWindowFocus() || scrolling
+                || MicService.recording || !rows.contains(entry)) return;
+        if(samples) showDetail(entry);
+        else if(read || twice || !MicService.canPaste) query("detail",id);
+        else {
+            pendingTap=id;
+            main.postDelayed(paste,ViewConfiguration.getDoubleTapTimeout());
+        }
+    }
     private void cancel() {
         MicService service=MicService.instance;
         if(service!=null && request!=null) service.cancelLibrary(request);
         request=null;
     }
     private void reset() {
+        cancelTap();
         cancel();
         body.removeAllViews(); rows.clear(); list=null; adapter=null; openButton=null;
         selected=null; link=null; samples=false; details=false; more=false;
+        scrolling=false; transcript=null; firstChunk=null;
         firstRow=rowTop=nextOffset=0;
         title.setText("History"); refresh.setText("Refresh"); refresh.setEnabled(true);
         refresh.setVisibility(View.VISIBLE);
@@ -140,19 +193,22 @@ public final class HistoryActivity extends Activity {
         ScrollView scroll=new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout empty=column(); empty.setGravity(Gravity.CENTER_VERTICAL);
-        empty.addView(label("MURMUR LAB",12,accent,true),row(12));
+        empty.addView(label(BuildConfig.LAB?"MURMUR LAB":"MURMUR MIC",12,accent,true),row(12));
         empty.addView(label(message,27,ink,true),row(8));
-        empty.addView(label(connected?"Tap Show history to load your PC’s recent transcriptions again.":
-                "Enable the link in Lab, then choose Connect Lab in Phone microphone on your PC. Your history stays on the PC when you disconnect.",16,muted,false),row(12));
+        String help="On your PC, open Phone microphone. "+
+                (MicService.linked?"Select Use PC microphone to disconnect first. ":"")+
+                (BuildConfig.LAB?"Choose Connect Lab + share history.":
+                 "Check Share transcription history and choose Connect & use phone.");
+        empty.addView(label(connected?"Tap Show history to load your PC’s recent transcriptions again.":help,16,muted,false),row(12));
         empty.addView(button("Back to recorder",true,v->finish()),row(26));
-        if(!connected) empty.addView(button("Preview sample history",false,v->preview()),row(10));
+        if(BuildConfig.LAB && !connected) empty.addView(button("Preview sample history",false,v->preview()),row(10));
         scroll.addView(empty);
         body.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
     }
     private void load() {
         reset();
         link=MicService.libraryLink();
-        if(link==null) { disconnected("Connect to your PC"); return; }
+        if(link==null) { disconnected(MicService.linked?"Share history from your PC":"Connect to your PC"); return; }
         // Keep real dictations out of recent-app previews and system captures.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         showList();
@@ -165,11 +221,19 @@ public final class HistoryActivity extends Activity {
         refresh.setVisibility(View.VISIBLE);
         refresh.setText(samples?"Exit preview":"Refresh");
         body.removeAllViews();
-        info(samples?"Sample history  ·  Offline preview":"Recent transcriptions from your PC");
+        info(listHint());
         if(list==null) {
             list=new ListView(this);
             list.setDivider(null); list.setDividerHeight(dp(10)); list.setPadding(0,dp(14),0,dp(8));
             list.setClipToPadding(false); list.setSaveEnabled(false);
+            list.setItemsCanFocus(true);
+            list.setOnScrollListener(new AbsListView.OnScrollListener() {
+                public void onScroll(AbsListView view,int first,int visible,int total) {}
+                public void onScrollStateChanged(AbsListView view,int state) {
+                    scrolling=state!=SCROLL_STATE_IDLE;
+                    if(scrolling) cancelTap();
+                }
+            });
             moreButton=button("Load earlier",false,v->query("list",null));
             LinearLayout footer=column(); footer.addView(moreButton,row(4));
             list.addFooterView(footer,null,false);
@@ -181,27 +245,32 @@ public final class HistoryActivity extends Activity {
                     LinearLayout card=(LinearLayout)old;
                     if(card==null) {
                         card=column(); card.setBackground(surface(paper));
-                        card.setPadding(dp(16),dp(14),dp(16),dp(16));
-                        card.addView(label("",13,muted,false),row(0));
+                        card.setPadding(dp(16),dp(8),dp(16),dp(16));
+                        LinearLayout line=new LinearLayout(HistoryActivity.this);
+                        line.setGravity(Gravity.CENTER_VERTICAL);
+                        line.addView(label("",13,muted,false),new LinearLayout.LayoutParams(0,-2,1));
+                        Button read=button("Read",false,v->choose((JSONObject)v.getTag(),true));
+                        read.setTextSize(14); read.setPadding(dp(12),0,dp(12),0);
+                        line.addView(read);
+                        card.addView(line,row(0));
                         TextView excerpt=label("",17,ink,false);
                         excerpt.setMaxLines(3); excerpt.setEllipsize(TextUtils.TruncateAt.END);
                         card.addView(excerpt,row(6));
-                        card.addView(label("✦  Promptify draft",13,accent,true),row(10));
+                        if(BuildConfig.LAB) card.addView(label("✦  Promptify draft",13,accent,true),row(10));
+                        card.setOnClickListener(v->choose((JSONObject)v.getTag(),false));
                     }
                     JSONObject entry=getItem(index);
-                    ((TextView)card.getChildAt(0)).setText(date(entry));
+                    card.setTag(entry);
+                    LinearLayout line=(LinearLayout)card.getChildAt(0);
+                    ((TextView)line.getChildAt(0)).setText(date(entry));
+                    line.getChildAt(1).setTag(entry);
+                    line.getChildAt(1).setContentDescription("Read full transcript, "+date(entry));
                     ((TextView)card.getChildAt(1)).setText(entry.optString("text"));
-                    card.getChildAt(2).setVisibility(entry.optBoolean("drafted")?View.VISIBLE:View.GONE);
+                    if(BuildConfig.LAB) card.getChildAt(2).setVisibility(entry.optBoolean("drafted")?View.VISIBLE:View.GONE);
                     return card;
                 }
             };
             list.setAdapter(adapter);
-            list.setOnItemClickListener((parent,view,index,id)->{
-                if(request!=null || index<0 || index>=rows.size()) return;
-                JSONObject entry=rows.get(index);
-                if(samples) showDetail(entry);
-                else query("detail",entry.optString("id"));
-            });
         }
         moreButton.setVisibility(more?View.VISIBLE:View.GONE);
         body.addView(list,new LinearLayout.LayoutParams(-1,-1));
@@ -218,7 +287,7 @@ public final class HistoryActivity extends Activity {
         ScrollView scroll=new ScrollView(this);
         LinearLayout content=column();
         content.addView(label(item.optString("text"),18,ink,false),row(18));
-        JSONArray drafts=item.optJSONArray("prompts");
+        JSONArray drafts=BuildConfig.LAB?item.optJSONArray("prompts"):null;
         int count=drafts==null?0:drafts.length();
         for(int i=0;i<count;i++) {
             LinearLayout card=column(); card.setPadding(dp(18),dp(16),dp(18),dp(18));
@@ -227,13 +296,13 @@ public final class HistoryActivity extends Activity {
             card.addView(label(drafts.optString(i),17,ink,false),row(10));
             content.addView(card,row(i==0?24:12));
         }
-        if(item.optBoolean("truncated"))
+        if(item.optBoolean("prompts_truncated") || (detailOffset==0 && item.optBoolean("truncated")))
             content.addView(label("Showing part of this entry. Open it on your PC for the full text.",15,muted,false),row(16));
-        else if(count==0)
+        else if(BuildConfig.LAB && count==0)
             content.addView(label("No saved Promptify draft for this transcript.",15,muted,false),row(20));
         content.setPadding(0,0,0,dp(18)); scroll.addView(content);
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        if(!samples) {
+        if(BuildConfig.LAB && !samples) {
             openButton=button("Open Promptify on PC",true,v->query("open",selected));
             body.addView(openButton,row(10));
         }
@@ -241,7 +310,18 @@ public final class HistoryActivity extends Activity {
     }
 
     private void query(String kind,String id) {
+        query(kind,id,"list".equals(kind)?nextOffset:0);
+    }
+    private void query(String kind,String id,int offset) {
+        cancelTap();
         if(request!=null || samples) return;
+        if("open".equals(kind) && !BuildConfig.LAB) return;
+        if("paste".equals(kind) && !MicService.canPaste) return;
+        if(offset==0 && "detail".equals(kind)) {
+            transcript=new StringBuilder();
+            firstChunk=null;
+        }
+        detailOffset=offset;
         MicService service=MicService.instance;
         if(service==null || link==null || link!=MicService.libraryLink()) {
             disconnected("Link closed"); return;
@@ -249,18 +329,42 @@ public final class HistoryActivity extends Activity {
         action=kind; selected=id;
         request=UUID.randomUUID().toString();
         deadline=SystemClock.elapsedRealtime()+10000;
-        if(!service.queryLibrary(link,request,kind,nextOffset,id)) {
+        if(!service.queryLibrary(link,request,kind,offset,id)) {
             disconnected("Reconnect to your PC"); return;
         }
-        info("open".equals(kind)?"Opening Promptify on your PC…":"Loading from your PC…");
+        info("open".equals(kind)?"Opening Promptify on your PC…":
+                "paste".equals(kind)?"Pasting on your PC…":"Loading from your PC…");
         refresh.setEnabled(false); moreButton.setEnabled(false);
-        if(details) openButton.setEnabled(false);
+        if(openButton!=null) openButton.setEnabled(false);
     }
     private void finishQuery(String message) {
         cancel();
         refresh.setEnabled(true); moreButton.setEnabled(true);
-        if(details) openButton.setEnabled(true);
+        if(openButton!=null) openButton.setEnabled(true);
         info(message);
+    }
+    private void receiveDetail(JSONObject reply) {
+        if(firstChunk==null) firstChunk=reply;
+        String part=reply.optString("text","");
+        transcript.append(part);
+        if(reply.has("next") && !reply.isNull("next")) {
+            int next=reply.optInt("next",-1);
+            if(next<=detailOffset || part.isEmpty()) {
+                info("Could not load the full transcript. Tap Read to try again.");
+                return;
+            }
+            query("detail",selected,next);
+            return;
+        }
+        try {
+            firstChunk.put("text",transcript.toString());
+            showDetail(firstChunk);
+        } catch(JSONException malformed) {
+            info("Could not read this transcript. Try refreshing history.");
+        } finally {
+            firstChunk=null;
+            transcript=null;
+        }
     }
     private void receive(JSONObject reply) {
         finishQuery("");
@@ -279,15 +383,17 @@ public final class HistoryActivity extends Activity {
             more=entries.length()>0 && reply.optBoolean("more");
             moreButton.setVisibility(more?View.VISIBLE:View.GONE);
             adapter.notifyDataSetChanged();
-            info(rows.isEmpty()?"No recent transcriptions. Record on your PC or phone, then tap Refresh.":"Recent transcriptions from your PC");
+            info(rows.isEmpty()?"No recent transcriptions. Record on your PC or phone, then tap Refresh.":listHint());
         } else if(!selected.equals(reply.optString("id"))) {
             info("This entry changed. Refresh history and try again.");
-        } else if("detail".equals(action)) showDetail(reply);
+        } else if("detail".equals(action)) receiveDetail(reply);
+        else if("paste".equals(action)) info(reply.optBoolean("pasted")?
+                "Pasted on your PC.":"Could not paste. Focus a text field on your PC and try again.");
         else info(reply.optBoolean("opened")?"Promptify opened on your PC.":"Could not open Promptify. Try again.");
     }
     private final Runnable poll=new Runnable() {
         @Override public void run() {
-            if(MicService.recording) { finish(); return; }
+            if(MicService.recording) { cancelTap(); finish(); return; }
             if(link!=null) {
                 MicService service=MicService.instance;
                 if(service==null || link!=MicService.libraryLink()) disconnected("Link closed");
@@ -295,19 +401,29 @@ public final class HistoryActivity extends Activity {
                     JSONObject reply=service.pollLibrary(link,request);
                     if(reply!=null) receive(reply);
                     else if(SystemClock.elapsedRealtime()>=deadline)
-                        finishQuery("Your PC didn’t respond. Check Murmur and try again.");
+                        finishQuery("paste".equals(action)?"No confirmation. Check the PC before pasting again.":
+                                "Your PC didn’t respond. Check Murmur and try again.");
                 }
             }
-            main.postDelayed(this,200);
+            main.postDelayed(this,request==null?150:40);
         }
     };
-    @Override protected void onStart() { super.onStart(); if(BuildConfig.LAB) main.post(poll); }
+    @Override protected void onStart() { super.onStart(); main.post(poll); }
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(!focused) cancelTap();
+    }
+    @Override protected void onPause() {
+        cancelTap();
+        super.onPause();
+    }
     @Override protected void onStop() {
         main.removeCallbacks(poll);
         if(link!=null) disconnected("History hidden");
         super.onStop();
     }
     @Override public void onBackPressed() {
+        cancelTap();
         if(details) { cancel(); refresh.setEnabled(true); moreButton.setEnabled(true); showList(); }
         else if(samples) disconnected("Connect to your PC");
         else super.onBackPressed();
