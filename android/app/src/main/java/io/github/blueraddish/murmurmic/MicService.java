@@ -18,7 +18,9 @@ public class MicService extends Service {
     static volatile MicService instance;
     static volatile String status="Bluetooth link is off";
     static volatile boolean linked=false,recording=false,transcribing=false;
-    static volatile boolean historyShared,canPaste;
+    static volatile boolean historyShared,canPaste,canEnter;
+    static volatile boolean enterPending;
+    static volatile long enterResult; // elapsed time, negative for a refused tap
     static volatile long completedAt;
     static volatile PhonePalette palette=PhonePalette.DEFAULT;
     static volatile float[] spectrum;
@@ -96,6 +98,9 @@ public class MicService extends Service {
                     if(hello.kind!=Wire.CONTROL) throw new Exception("Invalid PC handshake");
                     JSONObject response=new JSONObject(new String(hello.data,StandardCharsets.UTF_8));
                     if(!"hello_ack".equals(response.optString("op")) || response.optInt("version")!=1) throw new Exception("Update the Murmur desktop companion");
+                    canEnter=response.optBoolean("enter");
+                    enterResult=0;
+                    enterPending=false;
                     historyShared=response.optBoolean("history",BuildConfig.LAB);
                     canPaste=historyShared && response.optBoolean("paste");
                     palette=PhonePalette.read(response,PhonePalette.DEFAULT);
@@ -108,6 +113,12 @@ public class MicService extends Service {
                         String op=message.getString("op");
                         palette=PhonePalette.read(message,palette);
                         if("ping".equals(op)) channel.command("pong");
+                        else if("enter_result".equals(op) && canEnter) {
+                            if(enterPending) {
+                                enterResult=SystemClock.elapsedRealtime()*(message.optBoolean("ok")?1:-1);
+                                enterPending=false;
+                            }
+                        }
                         else if(historyShared && "library".equals(op)) receiveLibrary(channel,message);
                         else if("start".equals(op)) startCapture(channel,message.getString("id"));
                         else if("stop".equals(op)) {
@@ -131,7 +142,7 @@ public class MicService extends Service {
                 } catch(Exception error) {
                     if(running) { problem=recording?"Connection lost. Recording cancelled. Reconnect from your PC.":"Link closed. Reconnect from Murmur on your PC."; }
                 } finally {
-                    linked=false; historyShared=canPaste=false; wire=null; clearLibrary(); stopCapture();
+                    linked=false; historyShared=canPaste=canEnter=enterPending=false; wire=null; clearLibrary(); stopCapture();
                     Thread finishing=captureThread;
                     if(finishing!=null) try { finishing.join(2000); } catch(InterruptedException ignored) { Thread.currentThread().interrupt(); }
                     try { socket.close(); } catch(Exception ignored) {}
@@ -186,6 +197,22 @@ public class MicService extends Service {
         if(request!=null && request.equals(libraryRequest)) clearLibrary();
     }
     private synchronized void clearLibrary() { libraryRequest=null; libraryReply=null; }
+
+    void requestEnter() {
+        Wire channel=wire;
+        if(channel==null || !running || !linked || !canEnter || enterPending || transcribing) return;
+        enterPending=true;
+        enterResult=0;
+        try {
+            actions.execute(()->{
+                if(channel!=wire || !linked || !running) return;
+                try { channel.command("request_enter"); }
+                catch(Exception e) {
+                    if(channel==wire) try { channel.input.close(); } catch(Exception ignored) {}
+                }
+            });
+        } catch(RejectedExecutionException e) { enterPending=false; }
+    }
 
     public void request(boolean start) {
         if(!running || actions.isShutdown()) return;

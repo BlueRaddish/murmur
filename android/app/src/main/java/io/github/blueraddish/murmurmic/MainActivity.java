@@ -23,7 +23,8 @@ public class MainActivity extends Activity {
     ImageView mark;
     RecorderTheme theme;
     Button primary;
-    ImageButton devices, history, themeButton;
+    ImageButton devices, history, themeButton, enter;
+    GlassControls glass;
     Dialog picker;
     SignalView signal;
     BluetoothAdapter bluetooth;
@@ -102,12 +103,10 @@ public class MainActivity extends Activity {
         name.setAutoSizeTextTypeUniformWithConfiguration(12,compact?16:19,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        {
-            history=icon("History",R.drawable.ic_history);
-            history.setOnClickListener(v->startActivity(new Intent(this,HistoryActivity.class)));
-            header.addView(history,dp(48),dp(48));
-            header.addView(new Space(this),dp(8),1);
-        }
+        history=icon("History",R.drawable.ic_history);
+        history.setOnClickListener(v->startActivity(new Intent(this,HistoryActivity.class)));
+        header.addView(history,dp(48),dp(48));
+        header.addView(new Space(this),dp(8),1);
         devices=icon("Devices",R.drawable.ic_devices);
         devices.setOnClickListener(v->selectComputer());
         header.addView(devices,dp(48),dp(48));
@@ -151,11 +150,31 @@ public class MainActivity extends Activity {
         detail.setPadding(dp(2),dp(8),dp(2),0); controls.addView(detail,new LinearLayout.LayoutParams(-2,-2));
         error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         controls.addView(error,row(10));
-        primary=button(compact?17:18); primary.setMinHeight(dp(compact?56:64));
-        primary.setPadding(dp(compact?26:36),dp(14),dp(compact?26:36),dp(14));
-        primary.setCompoundDrawablePadding(dp(9)); primary.setOnClickListener(v->act());
+        int diameter=dp(compact?56:64);
+        LinearLayout actions=new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        primary=button(compact?17:18);
+        primary.setPadding(dp(14),dp(6),dp(14),dp(6));
+        primary.setCompoundDrawablePadding(dp(8)); primary.setOnClickListener(v->act());
+        primary.setBackground(ripple(Color.TRANSPARENT,Color.BLACK,50));
+        primary.setMaxLines(2);
+        primary.setAutoSizeTextTypeUniformWithConfiguration(13,18,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        // Keep both targets fixed when Record becomes Stop, including on narrow displays.
+        actions.addView(primary,new LinearLayout.LayoutParams(dp(228),diameter,1));
+        enter=icon("Enter on PC",R.drawable.ic_enter);
+        enter.setTooltipText("Press Enter on your PC");
+        enter.setOnClickListener(v->{
+            MicService service=MicService.instance;
+            if(service!=null && pendingUntil==0) service.requestEnter();
+            render();
+        });
+        LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(diameter,diameter);
+        side.setMarginStart(dp(12)); actions.addView(enter,side);
+        glass=new GlassControls(this,primary,enter);
+        actions.setBackground(glass);
+        signal.setButton(glass);
         LinearLayout.LayoutParams actionRow=new LinearLayout.LayoutParams(-2,-2);
-        actionRow.topMargin=dp(compact?22:30); controls.addView(primary,actionRow);
+        actionRow.topMargin=dp(compact?22:30); controls.addView(actions,actionRow);
 
         scroll.setOnApplyWindowInsetsListener((v,insets)-> {
             signal.setNavigationInset(insets.getSystemWindowInsetBottom());
@@ -183,11 +202,10 @@ public class MainActivity extends Activity {
         themeButton.setContentDescription(theme.light?"Switch to dark mode":"Switch to light mode");
         themeButton.setImageResource(theme.light?R.drawable.ic_moon:R.drawable.ic_sun);
         themeButton.setColorFilter(ink);
-        themeButton.setBackground(ripple(paper,ink,48));
-        if(history!=null) {
-            history.setColorFilter(ink);
-            history.setBackground(ripple(paper,ink,48));
-        }
+        themeButton.setBackground(GlassControls.header(this,theme,accent));
+        history.setColorFilter(ink);
+        history.setBackground(GlassControls.header(this,theme,accent));
+        enter.setBackground(ripple(Color.TRANSPARENT,ink,50));
         signal.setLight(theme.light);
         lastRender="";
     }
@@ -343,7 +361,11 @@ public class MainActivity extends Activity {
             String elapsed=String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);
             if(!elapsed.contentEquals(clock.getText())) clock.setText(elapsed);
         }
-        String key=Arrays.asList(active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
+        long result=MicService.enterResult;
+        boolean sent=linked && result>0 && now-result<650;
+        boolean refused=linked && result<0 && now+result<3000;
+        boolean showEnter=linked && MicService.canEnter;
+        String key=Arrays.asList(showEnter,MicService.enterPending,sent,refused,active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
         int hue=busy?colors.busy:colors.record;
@@ -380,13 +402,18 @@ public class MainActivity extends Activity {
         if(locked && picker!=null) picker.dismiss();
         devices.setEnabled(!locked);
         devices.setColorFilter(live?muted:linked?tint:ink);
-        devices.setBackground(ripple(linked&&!live?theme.soft:paper,ink,48));
+        devices.setBackground(GlassControls.header(this,theme,linked?tint:accent));
         history.setEnabled(!locked && !busy); history.setAlpha(locked || busy?.5f:1f);
         clock.setVisibility(live || (busy && clock.length()>0)?View.VISIBLE:View.GONE);
         state.setTextSize(live || busy?18:getResources().getConfiguration().screenWidthDp<340?23:27);
         state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
-        detail.setText(hint);
+        detail.setText(refused?"Focus a PC text field and release modifier keys.":hint);
+        enter.setVisibility(showEnter?View.VISIBLE:View.GONE);
+        enter.setEnabled(showEnter && pendingUntil==0 && !MicService.transcribing && !MicService.enterPending);
+        enter.setAlpha(enter.isEnabled()?1f:.45f);
+        enter.setImageResource(sent?R.drawable.ic_check:R.drawable.ic_enter);
+        enter.setColorFilter(sent?accent:refused?stop:ink);
         detail.setCompoundDrawablePadding(dp(8));
         Drawable dot=null;
         if(linked) {
@@ -399,9 +426,7 @@ public class MainActivity extends Activity {
         primary.setText(pendingUntil==0?action:pendingStart?"Starting…":"Stopping…");
         int fg=0xff090d10;
         primary.setTextColor(fg);
-        RippleDrawable background=ripple(PhonePalette.readable(hue),fg,50);
-        primary.setBackground(background);
-        signal.setButton((GradientDrawable)background.getDrawable(0));
+        glass.update(theme,hue,live);
         Drawable symbol=null;
         if(glyph!=0 && pendingUntil==0) {
             symbol=getDrawable(glyph).mutate(); symbol.setTint(fg);
