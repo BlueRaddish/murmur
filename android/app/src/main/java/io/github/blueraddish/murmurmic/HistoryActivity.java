@@ -2,6 +2,7 @@ package io.github.blueraddish.murmurmic;
 
 import android.app.Activity;
 import android.content.res.ColorStateList;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -29,9 +30,12 @@ public final class HistoryActivity extends Activity {
     private LinearLayout root,body;
     private TextView title,notice;
     private Button openButton;
+    private ImageButton enter;
+    private final Rect enterBounds=new Rect();
+    private long enterAfterPasteUntil;
     private ListView list;
     private BaseAdapter adapter;
-    private int ink,muted,paper,accent,soft,onAccent;
+    private int ink,muted,paper,accent,soft,onAccent,stop;
     private Wire link;
     private String request,action,selected;
     private int nextOffset,firstRow,rowTop;
@@ -47,7 +51,7 @@ public final class HistoryActivity extends Activity {
         super.onCreate(state);
         RecorderTheme theme=new RecorderTheme(this);
         ink=theme.ink; muted=theme.muted; paper=theme.paper;
-        accent=theme.accent; soft=theme.soft; onAccent=theme.onAccent;
+        accent=theme.accent; stop=theme.stop; soft=theme.soft; onAccent=theme.onAccent;
         // The root handles insets and paints behind the transparent system bars.
         if(android.os.Build.VERSION.SDK_INT>=30) getWindow().setDecorFitsSystemWindows(false);
         else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
@@ -78,6 +82,25 @@ public final class HistoryActivity extends Activity {
         root.addView(notice,row(14));
         body=column();
         root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout footer=new LinearLayout(this);
+        footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        root.addView(footer,row(0));
+        openButton=button("Open Promptify on PC",true,v->query("open",selected));
+        openButton.setVisibility(View.GONE);
+        LinearLayout.LayoutParams prompt=new LinearLayout.LayoutParams(0,-2,1);
+        prompt.topMargin=dp(8);
+        footer.addView(openButton,prompt);
+        enter=new ImageButton(this);
+        enter.setContentDescription("Enter on PC");
+        enter.setTooltipText("Press Enter on your PC");
+        GradientDrawable circle=new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(paper);
+        enter.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2876b698),circle,null));
+        enter.setOnClickListener(v->pressEnter());
+        LinearLayout.LayoutParams key=new LinearLayout.LayoutParams(dp(56),dp(56));
+        key.setMarginStart(dp(10)); key.topMargin=dp(8);
+        footer.addView(enter,key);
         setContentView(root);
         theme.systemBars(this);
         load();
@@ -116,6 +139,38 @@ public final class HistoryActivity extends Activity {
         notice.setText(message);
         notice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
     }
+    private boolean canEnter() {
+        return link!=null && link==MicService.libraryLink() && MicService.canEnter &&
+                !MicService.recording && !MicService.transcribing && !MicService.enterPending &&
+                hasWindowFocus() && !isFinishing();
+    }
+    private void updateEnter() {
+        boolean visible=link!=null && MicService.canEnter;
+        enter.setVisibility(visible?View.VISIBLE:View.GONE);
+        if(!visible) return;
+        enter.setEnabled(canEnter() && enterAfterPasteUntil==0);
+        enter.setAlpha(enter.isEnabled()?1f:.45f);
+        long result=MicService.enterResult,now=SystemClock.elapsedRealtime();
+        boolean sent=result>0 && now-result<650;
+        boolean refused=result<0 && now+result<3000;
+        enter.setImageResource(sent?R.drawable.ic_check:R.drawable.ic_enter);
+        enter.setColorFilter(sent?accent:refused?stop:ink);
+    }
+    private void pressEnter() {
+        if(!canEnter() || enterAfterPasteUntil!=0) return;
+        // An explicit Enter during the double-tap window confirms the single tap.
+        if(pendingTap!=null) {
+            paste.run();
+            if(request==null) return;
+        }
+        if(request!=null && "paste".equals(action)) {
+            enterAfterPasteUntil=SystemClock.elapsedRealtime()+1500;
+        } else {
+            MicService.instance.requestEnter();
+        }
+        updateEnter();
+    }
+
     private void cancelTap() {
         main.removeCallbacks(paste);
         pendingTap=secondTap=null;
@@ -125,6 +180,8 @@ public final class HistoryActivity extends Activity {
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         switch(event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                if(enter.getGlobalVisibleRect(enterBounds) &&
+                        enterBounds.contains((int)event.getRawX(),(int)event.getRawY())) break;
                 String previous=pendingTap;
                 cancelTap();
                 secondTap=previous;
@@ -167,11 +224,14 @@ public final class HistoryActivity extends Activity {
         MicService service=MicService.instance;
         if(service!=null && request!=null) service.cancelLibrary(request);
         request=null;
+        enterAfterPasteUntil=0;
     }
     private void reset() {
         cancelTap();
         cancel();
-        body.removeAllViews(); rows.clear(); list=null; adapter=null; openButton=null;
+        body.removeAllViews(); rows.clear(); list=null; adapter=null;
+        openButton.setVisibility(View.GONE);
+        enter.setVisibility(View.GONE);
         selected=null; link=null; samples=false; details=false; more=false;
         scrolling=false; transcript=null; firstChunk=null;
         firstRow=rowTop=nextOffset=0;
@@ -207,7 +267,9 @@ public final class HistoryActivity extends Activity {
     }
     private void showList() {
         boolean restore=details;
-        details=false; scrolling=false; openButton=null;
+        details=false; scrolling=false;
+        openButton.setVisibility(View.GONE);
+        updateEnter();
         title.setText(samples?"Sample history":"History");
         body.removeAllViews();
         info("");
@@ -287,10 +349,7 @@ public final class HistoryActivity extends Activity {
             content.addView(label("No saved Promptify draft for this transcript.",15,muted,false),row(20));
         content.setPadding(0,0,0,dp(18)); scroll.addView(content);
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        if(BuildConfig.LAB && !samples) {
-            openButton=button("Open Promptify on PC",true,v->query("open",selected));
-            body.addView(openButton,row(10));
-        }
+        openButton.setVisibility(BuildConfig.LAB && !samples?View.VISIBLE:View.GONE);
     }
 
     private void query(String kind,String id) {
@@ -317,11 +376,11 @@ public final class HistoryActivity extends Activity {
             disconnected("Reconnect to your PC"); return;
         }
         if(rows.isEmpty()) info("Loading from your PC…");
-        if(openButton!=null) openButton.setEnabled(false);
+        openButton.setEnabled(false);
     }
     private void finishQuery(String message) {
         cancel();
-        if(openButton!=null) openButton.setEnabled(true);
+        openButton.setEnabled(true);
         info(message);
     }
     private void receiveDetail(JSONObject reply) {
@@ -348,6 +407,7 @@ public final class HistoryActivity extends Activity {
         }
     }
     private void receive(JSONObject reply) {
+        long sendUntil=enterAfterPasteUntil;
         finishQuery("");
         if(!action.equals(reply.optString("action"))) { info("Unexpected reply. Please try again."); return; }
         if(!reply.optString("error").isEmpty()) { info(reply.optString("error")); return; }
@@ -368,8 +428,10 @@ public final class HistoryActivity extends Activity {
             info("This entry changed. Reopen history to try again.");
         } else if("detail".equals(action)) receiveDetail(reply);
         else if("paste".equals(action)) {
-            if(reply.optBoolean("pasted")) Toast.makeText(this,"Pasted on your PC.",Toast.LENGTH_SHORT).show();
-            else info("Could not paste. Focus a text field on your PC and try again.");
+            if(!reply.optBoolean("pasted")) info("Could not paste. Focus a text field on your PC and try again.");
+            else if(sendUntil==0) Toast.makeText(this,"Pasted on your PC.",Toast.LENGTH_SHORT).show();
+            else if(SystemClock.elapsedRealtime()<=sendUntil && canEnter()) pressEnter();
+            else info("Paste complete. Tap Enter again to send.");
         } else info(reply.optBoolean("opened")?"Promptify opened on your PC.":"Could not open Promptify. Try again.");
     }
     private final Runnable poll=new Runnable() {
@@ -391,15 +453,18 @@ public final class HistoryActivity extends Activity {
                     query("list",null);
                 }
             }
+            updateEnter();
             main.postDelayed(this,request==null?150:40);
         }
     };
     @Override protected void onStart() { super.onStart(); main.post(poll); }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if(!focused) cancelTap();
+        if(!focused) { cancelTap(); enterAfterPasteUntil=0; }
+        updateEnter();
     }
     @Override protected void onPause() {
+        enterAfterPasteUntil=0;
         cancelTap();
         super.onPause();
     }
