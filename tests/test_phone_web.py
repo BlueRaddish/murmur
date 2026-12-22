@@ -55,7 +55,7 @@ def check(engine,folder,output,light=False):
     pasted=[]
     samples=['I moved our meeting to Thursday.','The next train leaves at eight.',
              'Could you pick up some coffee on the way home?','Remember to send the notes after lunch.']
-    records=[dict(t=1734800000+i*660,text=samples[i%4]) for i in range(PAGE+1)]
+    records=[dict(t=1734800000+i*660,text=samples[i%4]) for i in range(2*PAGE+1)]
     records[-1].update(text='Please send me the updated project plan.\n'+'Detailed notes. '*3900,
                        draft={'prompts':['PRIVATE DRAFT']})
     history=SimpleNamespace(items=records,prune=lambda:None)
@@ -122,6 +122,7 @@ def check(engine,folder,output,light=False):
             page.goto(stream.url)
             assert theme.get_attribute('aria-label')=='Switch to dark mode'
         def screen(state,bright=light):
+            page.evaluate("Promise.allSettled(document.getAnimations().map(a=>a.finished))")
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             assert theme.get_attribute('aria-label')==('Switch to dark mode' if bright else 'Switch to light mode')
             assert page.evaluate("getComputedStyle(document.body).backgroundColor")==(
@@ -156,8 +157,12 @@ def check(engine,folder,output,light=False):
               const haze=!document.querySelector('#haze').hidden;
               const devices=rect('#devices'),theme=rect('#theme');
               const enter=rect('#enter');
+              const key=document.querySelector('#enter');
+              const hidden=getComputedStyle(key).visibility==='hidden' && key.disabled &&
+                           key.getAttribute('aria-hidden')==='true' && getComputedStyle(key).pointerEvents==='none';
               return center>.35 && center<.49 && status.top>rect('header').bottom &&
-                     (!enter.width || (enter.width>=48 && enter.width===enter.height &&
+                     (!enter.width || (live ? hidden && action.width===rect('#controls').width :
+                      !hidden && enter.width>=48 && enter.width===enter.height &&
                        enter.left>action.right && Math.abs(enter.right+action.left-innerWidth)<1 &&
                        Math.abs(enter.top-action.top)<1)) &&
                      status.bottom<hint.top && Math.abs(status.left+status.right-innerWidth)<1 &&
@@ -169,7 +174,6 @@ def check(engine,folder,output,light=False):
                                         action.bottom<rect('#art').top));
             }"""),state
             if output:
-                page.evaluate("Promise.all(document.getAnimations().map(a=>a.finished))")
                 page.screenshot(path=str(output/(name+'-'+state+'.png')),full_page=True)
         screen('connect')
         enter=page.get_by_role('button',name='Send Enter to PC')
@@ -196,16 +200,28 @@ def check(engine,folder,output,light=False):
         respond('list')
         preview=page.locator('.summary').first
         preview.wait_for()
-        assert page.locator('.summary').count()==PAGE
+        # Short initial pages fill the open sheet automatically.
+        respond('list')
+        wait(lambda:page.locator('.summary').count()==2*PAGE)
+        assert not page.locator('#library time,.read,#earlier').count()
+        assert page.locator('#libraryStatus').inner_text()==''
+        assert page.locator('#rows').evaluate("""rows=>[...rows.children].every(b=>{
+            const css=getComputedStyle(b);
+            return b.className==='summary' && !b.childElementCount &&
+                   css.whiteSpace==='nowrap' && css.textOverflow==='ellipsis' &&
+                   b.offsetHeight<=46;
+        })""")
+        assert preview.evaluate('e=>e.scrollWidth>e.clientWidth')
         screen('history')
         preview.dblclick()
         respond('detail')
         respond('detail')
         wait(lambda:page.locator('#detail').text_content()==records[-1]['text'])
         assert not pasted and 'PRIVATE DRAFT' not in page.content()
+        assert page.locator('#detail').evaluate('e=>e.scrollHeight>e.clientHeight')
         screen('detail')
         page.locator('#historyBack').tap()
-        page.locator('.read').nth(1).tap()
+        page.locator('.summary').nth(1).press('ArrowRight')
         respond('detail')
         wait(lambda:page.locator('#detail').text_content()==records[-2]['text'])
         page.locator('#historyBack').tap()
@@ -213,9 +229,9 @@ def check(engine,folder,output,light=False):
         page.locator('#entries').evaluate('e=>e.scrollTop=120')
         page.wait_for_timeout(450)
         assert phone.library.empty() and not pasted
-        page.locator('#earlier').tap()
+        page.locator('#entries').evaluate('e=>e.scrollTop=e.scrollHeight')
         respond('list')
-        wait(lambda:page.locator('.summary').count()==PAGE+1)
+        wait(lambda:page.locator('.summary').count()==2*PAGE+1)
         page.locator('.summary').last.tap()
         page.locator('#historyDone').tap()
         page.wait_for_timeout(450)
@@ -256,6 +272,20 @@ def check(engine,folder,output,light=False):
         try:phone.finish()
         except RuntimeError:pass
         page.evaluate('window.deny=false')
+        page.evaluate("""() => {
+          const action=document.querySelector('#action'), enter=document.querySelector('#enter');
+          window.motion=[];
+          function observe(t){
+            const a=action.getBoundingClientRect(),b=enter.getBoundingClientRect();
+            const style=getComputedStyle(enter);
+            motion.push({time:t,x:b.left,width:a.width,color:style.backgroundColor,
+                icon:+getComputedStyle(document.querySelector('#returnIcon')).opacity,
+                expanded:enter.parentElement.classList.contains('expanded'),
+                disabled:enter.disabled,interactive:style.pointerEvents!=='none'});
+            requestAnimationFrame(observe);
+          }
+          requestAnimationFrame(observe);
+        }""")
         page.locator('#action').click()
         page.get_by_text('Recording',exact=True).wait_for()
         wait(lambda:len(pcm)>88500)
@@ -277,6 +307,11 @@ def check(engine,folder,output,light=False):
         stop=page.locator('#action').bounding_box()
         assert stop==dict(bounds[0],width=bounds[1]['x']+bounds[1]['width']-bounds[0]['x'])
         assert page.locator('#enter').is_disabled()
+        merging=page.evaluate("motion.filter(f=>f.expanded)")
+        assert merging and all(f['disabled'] and not f['interactive'] for f in merging)
+        assert any(bounds[0]['width']<f['width']<stop['width'] and
+                   bounds[1]['x']-50<f['x']<bounds[1]['x']-1 and 0<f['icon']<1 for f in merging)
+        assert len({f['color'] for f in merging})>3 and merging[-1]['icon']==0
         brightness="['spotlight','haze'].map(id=>+getComputedStyle(document.getElementById(id)).opacity)"
         voiced=page.evaluate(brightness)
         assert .70<voiced[0]<.87 and voiced[0]==voiced[1]
@@ -355,6 +390,11 @@ def check(engine,folder,output,light=False):
         assert any(160<s['rgb'][0]<250 for s in stop_samples)
         assert not saw_mint()
         screen('busy')
+        reverse=page.evaluate("motion.filter(f=>!f.expanded && f.time>"+str(merging[-1]['time'])+")")
+        assert any(bounds[0]['width']<f['width']<stop['width'] and
+                   f['x']<bounds[1]['x'] and 0<f['icon']<1 for f in reverse)
+        if output:
+            (output/(name+'-merge.json')).write_text(json.dumps(dict(inward=merging[:30],outward=reverse[:30])))
         page.evaluate('samples.length=0')
         phone.send('complete')
         phone.send('state',state='idle')
@@ -402,6 +442,7 @@ def check(engine,folder,output,light=False):
         screen('dark')
         take()
         screen('reduced-live')
+        assert enter.is_hidden() and page.evaluate('document.getAnimations().length===0')
         assert page.evaluate(brightness)==[.72,.72]
         phone.send('state',state='busy')
         phone.finish()

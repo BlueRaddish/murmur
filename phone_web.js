@@ -7,8 +7,10 @@ const sheet=el('device'), label=el('label'), reduceMotion=matchMedia('(prefers-r
 const enter=el('enter');
 let canEnter=false,enterPending=false,enterTimer;
 function controls(){
-  enter.hidden=!linked || !canEnter || !!current;
-  enter.disabled=enter.hidden || busy || enterPending || action.disabled;
+  enter.hidden=!linked || !canEnter;
+  enter.disabled=enter.hidden || !!current || busy || enterPending || action.disabled;
+  enter.setAttribute('aria-hidden',String(enter.hidden || !!current));
+  el('controls').classList.toggle('paired',!enter.hidden);
   el('controls').classList.toggle('expanded',canEnter && !!current);
   historyButton.hidden=!linked || !canBrowse;
   historyButton.disabled=historyButton.hidden || busy || !!current || action.disabled || !pcIdle;
@@ -36,7 +38,8 @@ enter.onclick=()=>{
   command('request_enter');
 };
 const library=el('library'),historyButton=el('historyButton'),libraryStatus=el('libraryStatus');
-const rows=el('rows'),entries=el('entries'),earlier=el('earlier'),detail=el('detail'),back=el('historyBack');
+const rows=el('rows'),entries=el('entries'),detail=el('detail'),back=el('historyBack');
+let more=false,openedRow;
 let canBrowse=false,canPaste=false,pcIdle=false,sequence=0,waiting,historyTimer,tap;
 function cancelTap(){
   if(!tap)return;
@@ -47,9 +50,9 @@ function cancelTap(){
 function resetHistory(){
   cancelTap();clearTimeout(historyTimer);waiting=null;
   detail.replaceChildren();rows.replaceChildren();
-  detail.hidden=back.hidden=earlier.hidden=true;
+  detail.hidden=back.hidden=true;
+  more=false;openedRow=null;
   entries.hidden=false;
-  el('libraryTitle').textContent='History';
   libraryStatus.textContent='';
 }
 function closeHistory(){
@@ -58,51 +61,54 @@ function closeHistory(){
 }
 function browse(action,fields={}){
   cancelTap();
+  if(waiting?.action==='list' && action!=='list'){
+    clearTimeout(historyTimer);waiting=null;
+  }
   if(historyButton.disabled || document.hidden || !library.open || waiting)return;
   if(action==='paste' && !canPaste)return;
   const request=String(++sequence);
   waiting={request,action,...fields};
-  libraryStatus.textContent=action==='paste'?'Pasting on your PC…':'Loading from your PC…';
+  libraryStatus.classList.remove('quiet');
+  libraryStatus.textContent='';
   historyTimer=setTimeout(()=>{
     waiting=null;
     libraryStatus.textContent='No response. Check your PC.';
   },8000);
   command('library',waiting);
 }
-function readEntry(id){
-  if(waiting)return;
+function readEntry(id,button){
+  if(waiting && waiting.action!=='list')return;
   cancelTap();
-  el('libraryTitle').textContent='Transcript';
+  openedRow=button;
   detail.hidden=back.hidden=false;
   entries.hidden=true;
   back.focus();
   browse('detail',{id,offset:0});
 }
 function addEntry(item){
-  const row=document.createElement('div'),summary=document.createElement('button');
-  const stamp=document.createElement('time'),text=document.createElement('span');
-  row.className='entry';summary.className='summary';
-  const date=new Date(item.t*1000);
-  stamp.textContent=date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-  text.textContent=item.text;
-  summary.append(stamp,text);
-  summary.ariaLabel=(canPaste?'Paste on PC':'Read transcript')+', '+stamp.textContent+', '+item.text;
+  const summary=document.createElement('button');
+  summary.className='summary';
+  summary.textContent=item.text;
+  summary.setAttribute('aria-label',(canPaste?'Paste on PC: ':'Read transcript: ')+item.text);
+  summary.setAttribute('aria-keyshortcuts','ArrowRight');
+  summary.setAttribute('aria-description','Right arrow opens the full transcript without pasting.');
+  summary.onkeydown=e=>{
+    if(e.key==='ArrowRight'){e.preventDefault();readEntry(item.id,summary)}
+    else if(e.repeat)e.preventDefault();
+  };
   summary.onclick=()=>{
-    if(waiting)return;
-    if(!canPaste || tap?.button===summary){readEntry(item.id);return}
+    if(waiting && waiting.action!=='list')return;
+    if(!canPaste || tap?.button===summary){readEntry(item.id,summary);return}
     cancelTap();
     summary.classList.add('selected');
     tap={button:summary,timer:setTimeout(()=>browse('paste',{id:item.id}),360)};
   };
-  row.append(summary);
-  if(canPaste){
-    const read=document.createElement('button');
-    read.className='read';read.textContent='Read';
-    read.ariaLabel='Read transcript from '+stamp.textContent;
-    read.onclick=()=>readEntry(item.id);
-    row.append(read);
-  }
-  rows.append(row);
+  rows.append(summary);
+}
+function loadMore(){
+  if(!more || waiting || tap || !library.open || entries.hidden)return;
+  if(entries.scrollHeight-entries.clientHeight-entries.scrollTop<=64)
+    browse('list',{offset:rows.childElementCount});
 }
 function historyReply(m){
   if(!library.open || !waiting || m.request!==waiting.request || m.action!==waiting.action)return;
@@ -111,19 +117,20 @@ function historyReply(m){
   if(m.error){libraryStatus.textContent=m.error;return}
   if(m.action==='list'){
     for(const item of m.items)addEntry(item);
-    earlier.hidden=!m.more;
-    libraryStatus.textContent=!rows.childElementCount?'No saved transcripts on this PC.':
-      canPaste?'Tap to paste on your PC. Double-tap to read.':'Tap a transcript to read it.';
+    more=m.more===true && m.items.length>0;
+    if(!rows.childElementCount)libraryStatus.textContent='No saved transcripts on this PC.';
+    requestAnimationFrame(loadMore);
   }else if(m.id!==sent.id){
     libraryStatus.textContent='This transcript changed. Reopen History.';
   }else if(m.action==='paste'){
+    libraryStatus.classList.toggle('quiet',m.pasted===true);
     libraryStatus.textContent=m.pasted===true?'Pasted on your PC.':'Paste not confirmed. Check your PC.';
+    requestAnimationFrame(loadMore);
   }else{
     detail.append(document.createTextNode(m.text));
     if(Number.isSafeInteger(m.next) && m.next>sent.offset && m.text){
       browse('detail',{id:m.id,offset:m.next});
     }else{
-      libraryStatus.textContent=new Date(m.t*1000).toLocaleString();
       detail.focus();
     }
   }
@@ -131,13 +138,12 @@ function historyReply(m){
 historyButton.onclick=()=>{
   resetHistory();library.showModal();browse('list',{offset:0});
 };
-earlier.onclick=()=>browse('list',{offset:rows.childElementCount});
 back.onclick=()=>{
   clearTimeout(historyTimer);waiting=null;
   detail.replaceChildren();detail.hidden=back.hidden=true;entries.hidden=false;
-  el('libraryTitle').textContent='History';
-  libraryStatus.textContent=canPaste?'Tap to paste on your PC. Double-tap to read.':'Tap a transcript to read it.';
-  el('historyDone').focus();
+  libraryStatus.textContent='';
+  openedRow?.focus({preventScroll:true});
+  requestAnimationFrame(loadMore);
 };
 el('historyDone').onclick=closeHistory;
 library.oncancel=resetHistory;
@@ -150,7 +156,9 @@ library.onpointerdown=e=>{
   if(tap?.button.contains(e.target))clearTimeout(tap.timer);
   else cancelTap();
 };
-entries.onscroll=library.onpointercancel=cancelTap;
+entries.onscroll=()=>{cancelTap();loadMore()};
+library.onpointercancel=cancelTap;
+window.addEventListener('resize',loadMore);
 window.addEventListener('blur',cancelTap);
 document.addEventListener('visibilitychange',()=>{if(document.hidden && library.open)closeHistory()});
 
