@@ -8,8 +8,8 @@ android {
         buildConfigField 'boolean', 'LAB', 'false'
         minSdk 29
         targetSdk 35
-        versionCode 8
-        versionName '0.4.0'
+        versionCode 9
+        versionName '0.4.1'
         testInstrumentationRunner 'io.github.blueraddish.murmurmic.LinkChecks'
     }
     buildFeatures { buildConfig true }

@@ -31,7 +31,7 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.4.0 starts in dark mode. Tap the sun or moon at the top right
+Murmur Mic 0.4.1 starts in dark mode. Tap the sun or moon at the top right
 to switch between light and dark, even while recording. Android saves the
 preference separately for Mic and Lab. The browser remembers the choice at
 the same address when local storage is available. A new pairing port may
@@ -63,11 +63,12 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Manual Enter and History
 
-Windows 1.5.0 supports these controls in Mic, Lab and the browser. Focus the
+Windows 1.5.1 supports these controls in Mic, Lab and the browser. Focus the
 intended PC field before using them. The circular return arrow presses **Enter**
-once, even during a take. Record and Enter keep separate tap targets when the
-glass joins. Enter acts on what is already in the field. It never stops the mic
-or waits for untranscribed speech. Finish as many takes as you need, wait for
+once between takes. While recording, Enter disappears and **Stop & transcribe**
+expands across the entire row. Tapping anywhere on that button stops the
+recording. Enter returns when the mic stops and is disabled while the PC
+processes speech. Finish as many takes as you need, wait for
 the last text to appear, then tap Enter. Nothing sends Enter automatically.
 The PC declines Enter while processing, when Murmur itself has focus or when
 a modifier is held. Check the focused field if a tap is unconfirmed.
@@ -206,8 +207,10 @@ on a narrow browser viewport.
 
 Run `python tests/test_phone_library.py` for sharing, Lab isolation, long
 transcript paging, full paste and retention checks. Use a scratch PC field
-for manual checks. Tap Enter once before and once during a recording, verify
-that the timer continues, and stop without an extra Enter. In History, double
+for manual checks. Tap Enter once, then record and verify that Stop fills the
+combined width of both buttons. Tap where Enter was. The take should stop
+without an extra Enter. Verify that Enter works again after processing.
+In History, double
 tap an entry, go back, then use Read. Neither should paste. Tap once for a
 single paste. Disconnect and confirm history stays hidden on an unshared link.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
