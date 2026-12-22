@@ -31,7 +31,7 @@ notification closes sockets and stops audio. No reboot autostart is installed.
 
 ## Screen and controls
 
-Murmur Mic 0.4.1 starts in dark mode. Tap the sun or moon at the top right
+Murmur Mic 0.4.2 starts in dark mode. Tap the sun or moon at the top right
 to switch between light and dark, even while recording. Android saves the
 preference separately for Mic and Lab. The browser remembers the choice at
 the same address when local storage is available. A new pairing port may
@@ -63,11 +63,11 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Manual Enter and History
 
-Windows 1.5.1 supports these controls in Mic, Lab and the browser. Focus the
+Windows 1.5.2 supports these controls in Mic, Lab and the browser. Focus the
 intended PC field before using them. The circular return arrow presses **Enter**
-once between takes. While recording, Enter disappears and **Stop & transcribe**
-expands across the entire row. Tapping anywhere on that button stops the
-recording. Enter returns when the mic stops and is disabled while the PC
+once between takes. As recording starts, the arrow fades and its circle
+slides into **Stop & transcribe**. The entire row stops recording immediately,
+even during the transition. With reduced motion it switches directly. Enter returns when the mic stops and is disabled while the PC
 processes speech. Finish as many takes as you need, wait for
 the last text to appear, then tap Enter. Nothing sends Enter automatically.
 The PC declines Enter while processing, when Murmur itself has focus or when
@@ -79,11 +79,16 @@ code. For an existing link choose **Use PC microphone** first, then reconnect.
 The command-line equivalent for a paired device is
 `--connect-phone PAIRED_ADDRESS --share-phone-history`. Sharing ends on disconnect.
 
-While idle, open the paragraph icon beside Devices. Tap a preview once to paste
-the original into the focused PC app via the Windows clipboard. This replaces
-the clipboard just like ordinary dictation. Double-tap the same preview or
-choose **Read** for a scrollable transcript without pasting. The brief wait on a
-single tap lets the second tap cancel the paste. The PC resolves each entry ID
+While idle, open the paragraph icon beside Devices. Each transcript takes
+one line. Longer previews end in an ellipsis. Scroll to load older entries.
+
+- Tap once to paste the complete transcript into the focused PC app. This
+  replaces the Windows clipboard, just like ordinary dictation.
+- Double-tap to read the full transcript without pasting. You can also
+  long-press on Android or press Right Arrow on a focused browser entry.
+  Go back to return to the same place in the list.
+
+A brief wait lets the second tap cancel the paste. The PC resolves each entry ID
 against retained history and rejects expired or changed entries. Reading long
 entries fetches successive chunks. Pasting always uses the complete PC copy.
 A successful command confirms dispatch, not acceptance by the target app.
@@ -97,8 +102,8 @@ The preview uses examples built into the app.
 1. To use actual PC history, choose **Use PC microphone** in the PC setup
    panel to end the regular link. Select your PC in Lab and tap **Connect**.
 2. On the PC select your paired phone and choose **Connect Lab + share history**.
-3. Open History on the phone. Select an entry to read it and any saved
-   Promptify drafts. **Load earlier** fetches the next page. Long entries may
+3. Open History on the phone. Double-tap an entry to read it and any saved
+   Promptify drafts. Scroll the list to fetch earlier entries. Long entries may
    load in several parts. Very long saved prompts may be shortened and are marked.
 4. **Open Promptify on PC** selects the entry on the desktop. Starting a new
    draft still takes a separate action on the PC.
@@ -210,9 +215,10 @@ transcript paging, full paste and retention checks. Use a scratch PC field
 for manual checks. Tap Enter once, then record and verify that Stop fills the
 combined width of both buttons. Tap where Enter was. The take should stop
 without an extra Enter. Verify that Enter works again after processing.
-In History, double
-tap an entry, go back, then use Read. Neither should paste. Tap once for a
-single paste. Disconnect and confirm history stays hidden on an unshared link.
+In History, check that long entries show an ellipsis and more load as
+you scroll. Double-tap an entry, scroll the full text, then go back. Check
+that the position is preserved and nothing pasted. Tap once for a single
+paste of the complete transcript. Disconnect and confirm history stays hidden on an unshared link.
 Run `python tests/test_phone_input.py` for the audio path. Existing checks in
 `python tests/test_murmur.py`, `tests/test_chord_delay.py`,
 `tests/test_plugins.py`, `tests/test_hub_integration.py`, `tests/test_window.py`
