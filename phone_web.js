@@ -7,8 +7,9 @@ const sheet=el('device'), label=el('label'), reduceMotion=matchMedia('(prefers-r
 const enter=el('enter');
 let canEnter=false,enterPending=false,enterTimer;
 function controls(){
-  enter.hidden=!linked || !canEnter;
-  enter.disabled=enter.hidden || busy || enterPending || action.disabled || !!(current && !mic);
+  enter.hidden=!linked || !canEnter || !!current;
+  enter.disabled=enter.hidden || busy || enterPending || action.disabled;
+  el('controls').classList.toggle('expanded',canEnter && !!current);
   historyButton.hidden=!linked || !canBrowse;
   historyButton.disabled=historyButton.hidden || busy || !!current || action.disabled || !pcIdle;
   if(historyButton.disabled && library.open)closeHistory();

@@ -245,7 +245,10 @@ def check(engine,folder,output,light=False):
         page.get_by_text('Enter wasn’t sent.',exact=False).wait_for()
         assert enters==[None,None] and enter.is_enabled()
         screen('enter-failure')
-        assert page.locator('#neck').evaluate("e=>getComputedStyle(e).opacity==='0'")
+        assert page.evaluate("""['#theme','#action','#enter'].every(id=>{
+            const css=getComputedStyle(document.querySelector(id));
+            return css.backgroundImage==='none' && css.boxShadow==='none';
+        })""")
         page.evaluate('window.deny=true')
         page.locator('#action').click()
         page.get_by_text('Allow microphone access',exact=False).wait_for()
@@ -270,12 +273,10 @@ def check(engine,folder,output,light=False):
         assert max(h for y,h in bars)-min(h for y,h in bars)>20
         screen('live')
         assert history_button.is_disabled()
-        assert [page.locator(k).bounding_box() for k in ('#action','#enter')]==bounds
-        assert page.locator('#neck').evaluate("e=>getComputedStyle(e).opacity==='1'")
-        captured=phone.session
-        enter.tap()
-        page.get_by_text('Enter sent',exact=True).wait_for()
-        assert phone.session==captured and enters==[None,None,captured]
+        assert enter.is_hidden()
+        stop=page.locator('#action').bounding_box()
+        assert stop==dict(bounds[0],width=bounds[1]['x']+bounds[1]['width']-bounds[0]['x'])
+        assert page.locator('#enter').is_disabled()
         brightness="['spotlight','haze'].map(id=>+getComputedStyle(document.getElementById(id)).opacity)"
         voiced=page.evaluate(brightness)
         assert .70<voiced[0]<.87 and voiced[0]==voiced[1]
@@ -336,14 +337,15 @@ def check(engine,folder,output,light=False):
         def saw_mint():
             return page.evaluate("samples.some(f=>f.rgb[1]>218)")
         phone.send('state',state='busy')
-        wait(lambda:enter.is_disabled())
+        assert enter.is_hidden()
         page.evaluate("document.querySelector('#enter').click()")
-        page.locator('#action').click()
+        # The old Enter location must now stop capture, with no remote key.
+        page.touchscreen.tap(bounds[1]['x']+bounds[1]['width']/2,bounds[1]['y']+bounds[1]['height']/2)
         wait(lambda:phone.session is None)
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         page.locator('body.busy').wait_for()
         assert page.locator('#action').is_disabled()
-        assert enter.is_disabled() and len(enters)==3
+        assert enter.is_disabled() and len(enters)==2
         assert history_button.is_disabled()
         wait(lambda:page.evaluate(colors)==working)
         screen('settling')
@@ -361,6 +363,7 @@ def check(engine,folder,output,light=False):
         screen('success')
         wait(settled)
         assert enter.is_enabled()
+        assert [page.locator(k).bounding_box() for k in ('#action','#enter')]==bounds
         frames=page.evaluate('samples')
         peak=max(range(len(frames)),key=lambda i:frames[i]['rgb'][1])
         assert any(155<s['rgb'][1]<210 for s in frames[peak:])
@@ -421,7 +424,7 @@ def check(engine,folder,output,light=False):
         page.locator('#devices').click()
         page.locator('#leave').click()
         wait(lambda:not phone.connected)
-        assert enter.is_hidden() and len(enters)==3
+        assert enter.is_hidden() and len(enters)==2
         assert history_button.is_hidden() and pasted==[records[-1]['text']]
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         assert not errors,errors

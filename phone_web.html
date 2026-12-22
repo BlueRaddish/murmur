@@ -10,12 +10,10 @@
 :root {
   color-scheme:dark; --bg:#090d10; --panel:#151d21; --ink:#f2f6f6; --muted:#a5b3b9;
   --mint:#8ee2b9; --warm:#ff958a; --solid:#0b211b;
-  --rim:#ffffff52; --shine:#ffffff24; --glass:#203034;
 }
 :root[data-theme=light] {
   color-scheme:light; --bg:#f4f7f8; --panel:#e2eaed; --ink:#112327; --muted:#41585f;
   --mint:#17664f; --warm:#9d2c2c; --solid:#fff;
-  --rim:#ffffffed; --shine:#ffffffb8; --glass:#e0e9eb;
 }
 * { box-sizing:border-box }
 [hidden] { display:none!important }
@@ -46,15 +44,6 @@ button svg { flex-shrink:0 }
 .round {
   position:relative; background:var(--panel); color:var(--ink); width:48px; height:48px;
   min-height:48px; margin-left:auto; padding:0; flex-shrink:0;
-}
-header .round,#enter,#action {
-  background-image:linear-gradient(166deg,var(--shine),transparent 49%,#ffffff05 72%,var(--shine));
-  box-shadow:inset 0 1px 1px var(--rim),inset 0 -1px 1px #ffffff39,
-             inset 0 0 0 1px #879ba333,0 4px 12px #0002;
-}
-header .round {
-  background-color:rgba(112,141,155,.14);
-  -webkit-backdrop-filter:blur(14px) saturate(1.3); backdrop-filter:blur(14px) saturate(1.3);
 }
 #theme { margin-left:0 }
 #historyButton:not([hidden]) + #devices { margin-left:0 }
@@ -103,7 +92,7 @@ p { color:var(--muted); margin:10px auto 0; max-width:330px; line-height:1.45; t
 }
 #action { flex:1; min-width:0; padding:10px 12px; min-height:var(--size) }
 #enter {
-  width:var(--size); height:var(--size); min-height:var(--size); background-color:var(--glass);
+  width:var(--size); height:var(--size); min-height:var(--size); background-color:var(--panel);
   color:var(--ink); flex-shrink:0; padding:0;
 }
 #enter:disabled { opacity:.48 }
@@ -111,14 +100,9 @@ p { color:var(--muted); margin:10px auto 0; max-width:330px; line-height:1.45; t
 #enter[data-result=error] { color:var(--warm) }
 #enter svg { display:none }
 #enter:not([data-result]) #returnIcon,#enter[data-result=ok] #okIcon,#enter[data-result=error] #errorIcon { display:block }
-/* Only the connecting surface moves. Each button keeps its own hit area. */
-#neck {
-  position:absolute; right:calc(var(--size) / 2); top:0; width:calc(var(--size) + 12px);
-  height:var(--size); pointer-events:none; opacity:0; transform:scale(.52,.18);
-}
-.live #enter:not([hidden]) + #neck { opacity:1; transform:none }
 @media(prefers-reduced-motion:no-preference) {
-  #neck { transition:opacity 170ms ease,transform 300ms cubic-bezier(.22,.8,.23,1) }
+  #controls.expanded #action { animation:expand 180ms ease-out }
+  @keyframes expand { from { margin-inline-end:calc(var(--size) + 12px) } }
 }
 @media(max-width:350px) {
   #action { gap:6px; font-size:.97rem }
@@ -230,13 +214,6 @@ dialog p { margin:14px 0 0; font-size:.94rem }
       <svg id="okIcon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
       <svg id="errorIcon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v10m0 5v.2"/></svg>
     </button>
-    <svg id="neck" viewBox="0 0 72 60" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="bridge"><stop offset=".18" stop-color="var(--accent)"/><stop offset=".82" stop-color="var(--glass)"/></linearGradient>
-      </defs>
-      <path fill="url(#bridge)" d="M21 9C32 20 40 20 51 9A29 29 0 0 0 51 51C40 40 32 40 21 51A29 29 0 0 0 21 9Z"/>
-      <path stroke="var(--rim)" fill="none" d="M21 9C32 20 40 20 51 9M21 51C32 40 40 40 51 51"/>
-    </svg>
     </div>
   </footer>
   <div id="haze" aria-hidden="true"></div>
