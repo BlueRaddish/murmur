@@ -21,19 +21,93 @@ app.ctl=threading.RLock()
 cfg=dict(murmur.DEFAULTS)
 app.cfg=cfg; app.recorder=murmur.Recorder()
 saves=[]
-panel=phone_window.PhoneWindow(root,app,cfg,lambda config:saves.append(dict(config)))
+import window
+errors=[]
+root.report_callback_exception=lambda *args: errors.append(args)
+address='AA:BB:CC:DD:EE:FF'
+device=dict(name="Galaxy S10",address=address,paired=True,nearby=True)
+phone_window.companion_devices=lambda inquiry=False: [device]
+win=window.AppWindow(root,window.History(Path(isolated.name)/'history.jsonl',7),cfg,
+                     lambda c:saves.append(dict(c)),get_app=lambda:app,theme='light')
+win.show()
 root.update()
-assert panel.window.winfo_ismapped()
-panel.tick(); root.update()
-if not panel.devices:
-    assert str(panel.connect_button.cget('state'))=='disabled'
+win.win.event_generate('<Control-Key-5>')
+root.update()
+pane=win.connections
+panel=pane.session
+def wait(condition):
+    end=time.monotonic()+8
+    while not condition() and time.monotonic()<end:
+        root.update()
+        assert not errors, errors
+        time.sleep(.02)
+    root.update()
+    assert condition(), (errors,app.phone.status)
+    assert not errors,errors
 
+def click(key):
+    button=pane.actions[key]
+    assert button.on, key
+    button.f.event_generate('<Button-1>',x=5,y=5)
+    button.f.event_generate('<ButtonRelease-1>',x=5,y=5)
+    root.update()
+
+def capture(name):
+    if len(sys.argv)>1:
+        import ctypes as C
+        from PIL import ImageGrab
+        u=C.WinDLL('user32')
+        u.GetAncestor.argtypes=[C.c_void_p,C.c_uint]
+        u.GetAncestor.restype=C.c_void_p
+        path=Path(sys.argv[1])
+        ImageGrab.grab(window=u.GetAncestor(win.win.winfo_id(),2)).save(path.with_stem(path.stem+name))
+
+assert win.view=='devices'
+wait(lambda: address in pane.actions and not pane.scanning)
+capture('')
+assert sum(isinstance(c,tk.Toplevel) for c in root.winfo_children())==1
+assert not pane.share and 'share_history' not in cfg
+win.ctl['share_history'].event_generate('<Button-1>')
+root.update()
+assert pane.share and 'share_history' not in cfg and not saves
+calls=[]
+def fail(address,stream,**kwargs):
+    calls.append((address,kwargs['share_history'],kwargs['lab']))
+    raise OSError('Test phone offline')
+original=app.phone.connect
+app.phone.connect=fail
+click(address)
+wait(lambda: 'Test phone offline' in app.phone.status and address in pane.actions)
+assert calls==[(address,True,False)] and not pane.share and not saves
+click('more')
+capture('-options')
+click('Open Lab')
+click(address)
+wait(lambda: len(calls)==2 and not panel.connecting)
+assert calls[-1]==(address,False,True)
+app.phone.connect=original
+win._escape()
+root.update()
+assert pane.page=='devices'
+panel.error=''
 # Successful connection result selects the actual consuming recorder type.
-app.phone.connected=True; panel.result=(True,'AA:BB:CC:DD:EE:FF')
-panel.tick(); root.update()
+def succeed(address,stream,**kwargs):
+    calls.append((address,kwargs['share_history'],kwargs['lab']))
+    app.phone.connected=True
+    app.phone.share_history=kwargs['share_history']
+    app.phone._status('Phone connected')
+app.phone.connect=succeed
+# Activate the row with the keyboard just as the device becomes available.
+pane.actions[address].f.focus_force()
+root.update()
+pane.actions[address].f.event_generate('<Return>')
+wait(lambda: cfg['phone_enabled'] and 'Use PC microphone' in pane.actions)
+assert calls[-1]==(address,False,False) and len(calls)==3
+capture('-connected')
+app.phone.connect=original
 assert cfg['phone_enabled'] and isinstance(app.recorder,murmur.PhoneRecorder) and len(saves)==1
 app.pending=1; panel.use_pc(); panel.tick()
-assert cfg['phone_enabled'] and 'Finish' in panel.state.get(), 'Blocked action feedback disappeared on next tick'
+assert cfg['phone_enabled'] and 'Finish' in app.phone.status, 'Blocked action feedback disappeared on next tick'
 app.pending=0; panel.use_pc(); panel.tick()
 assert not cfg['phone_enabled'] and type(app.recorder) is murmur.Recorder
 assert not app.phone.connected and len(saves)==2
@@ -60,43 +134,58 @@ panel.result=(True,'AA:BB:CC:DD:EE:FF'); panel.tick()
 assert app.phone.connected and app.recorder is active_recorder and cfg['phone_enabled']
 app.recording=False; panel.use_pc(); panel.tick()
 
-panel.window.withdraw(); root.update(); assert not panel.window.winfo_ismapped()
-panel.window.deiconify(); root.update(); assert panel.window.winfo_ismapped()
-root.update_idletasks()
-bottom=max(child.winfo_rooty()+child.winfo_height() for child in panel.window.winfo_children()[0].winfo_children())
-assert bottom<=panel.window.winfo_rooty()+panel.window.winfo_height(), 'Phone setup content clips'
-if len(sys.argv)>1:
-    import ctypes as C
-    from PIL import ImageGrab
-    u=C.WinDLL('user32')
-    u.GetAncestor.argtypes=[C.c_void_p,C.c_uint]
-    u.GetAncestor.restype=C.c_void_p
-    ImageGrab.grab(window=u.GetAncestor(panel.window.winfo_id(),2)).save(sys.argv[1])
+win.hide()
+root.update()
+assert not pane.active and not win.win.winfo_ismapped()
+win.show()
+wait(lambda: address in pane.actions and not pane.scanning)
+win.win.geometry('600x480')
+root.update()
+click('more')
+capture('-narrow')
+assert max(b.f.winfo_rootx()+b.f.winfo_width() for b in pane.actions.values())<=win.win.winfo_rootx()+win.win.winfo_width()
 # The QR listener must be explicit, cancellable, and must leave PC input alone.
 import phone_web
 phone_web.local_addresses=lambda:['127.0.0.1']
 original_init=phone_web.BrowserStream.__init__
 phone_web.BrowserStream.__init__=lambda self:original_init(self,isolated.name)
-panel.browser_setup()
-root.update()
-dialog=panel.web_dialog
-controls=[]
-def visit(parent):
-    for child in parent.winfo_children():
-        controls.append(child)
-        visit(child)
-visit(dialog)
+click('Set up Wi-Fi')
 assert not panel.connecting
-next(c for c in controls if c.winfo_class()=='TButton' and 'QR' in c.cget('text')).invoke()
-deadline=time.monotonic()+10
-while not any(getattr(c,'image',None) for c in controls) and time.monotonic()<deadline:
-    root.update()
-    time.sleep(.05)
-assert any(getattr(c,'image',None) for c in controls), app.phone.status
+capture('-wifi')
+click('Create one-time QR code')
+wait(lambda: pane.qr_image is not None)
 assert panel.connecting and not cfg['phone_enabled']
-assert dialog.winfo_reqheight()<=dialog.winfo_screenheight()
-next(c for c in controls if c.winfo_class()=='TButton' and c.cget('text')=='Close').invoke()
+assert pane.qr.winfo_width()>=pane.qr_image.width()
+click('Cancel')
+wait(lambda: not panel.connecting and pane.qr_image is None)
+assert panel.browser.closed.is_set() and not cfg['phone_enabled']
+win._escape()
 root.update()
-assert panel.browser.closed.is_set() and not panel.connecting and not cfg['phone_enabled']
-panel.window.destroy(); root.destroy()
-print('phone setup: input switch, busy guard, cancel, hide/reopen and layout passed')
+assert pane.page=='devices'
+# Leaving with a pending QR must revoke the listener and drop any sharing choice.
+click('Set up Wi-Fi')
+win.ctl['share_history'].event_generate('<Button-1>')
+click('Create one-time QR code')
+wait(lambda: pane.qr_image is not None)
+win.go('history')
+assert panel.browser.closed.is_set() and not pane.share
+win.go('devices')
+cfg['theme']='dark'
+win._rebuild()
+pane=win.connections
+wait(lambda: address in pane.actions and not pane.scanning)
+assert pane.session is panel and not pane.share
+capture('-dark')
+phone_window.companion_devices=lambda inquiry=False: []
+pane.scan()
+wait(lambda: not pane.scanning)
+assert 'Pair in Windows' in pane.actions and address not in pane.actions
+phone_window.companion_devices=lambda inquiry=False: [dict(device,paired=False)] if inquiry else []
+pane.scan()
+wait(lambda: not pane.scanning and address in pane.actions)
+assert pane.actions[address].f['text']=='Pair in Windows'
+assert not errors,errors
+win.hide()
+win._cancel_all()
+root.destroy()
+print('Devices: scan, one-click, per-session history, Lab, switch, capture guards, QR, cancel, theme and layout passed')
