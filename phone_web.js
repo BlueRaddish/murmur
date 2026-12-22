@@ -8,7 +8,7 @@ const enter=el('enter');
 let canEnter=false,enterPending=false,enterTimer;
 function controls(){
   enter.hidden=!linked || !canEnter;
-  enter.disabled=enter.hidden || !!current || busy || enterPending || action.disabled;
+  enter.disabled=enter.hidden || !!current || busy || enterPending || action.disabled || !!waiting?.enterUntil;
   enter.setAttribute('aria-hidden',String(enter.hidden || !!current));
   el('controls').classList.toggle('paired',!enter.hidden);
   el('controls').classList.toggle('expanded',canEnter && !!current);
@@ -21,10 +21,27 @@ function enterMessage(message='',result=''){
   el('hint').style.visibility=message?'hidden':'';
   el('enterFeedback').textContent=message;
   if(result)enter.dataset.result=result;else delete enter.dataset.result;
+  if(library.open && result){
+    libraryStatus.classList.toggle('quiet',result==='ok');
+    libraryStatus.textContent=message;
+  }
   if(message)enterTimer=setTimeout(()=>enterMessage(),result==='ok'?1050:2600);
 }
 enter.onkeydown=e=>{if(e.repeat)e.preventDefault()};
 enter.onclick=()=>{
+  if(enter.disabled || document.hidden)return;
+  if(library.open){
+    // A fast second tap on Enter commits the pending single-tap paste.
+    if(tap)browse('paste',{id:tap.id});
+    if(waiting?.action==='paste'){
+      waiting.enterUntil=performance.now()+1500;
+      controls();
+      return;
+    }
+  }
+  sendEnter();
+};
+function sendEnter(){
   if(enter.disabled || document.hidden)return;
   enterPending=true;
   enterMessage();
@@ -36,7 +53,7 @@ enter.onclick=()=>{
     controls();
   },4500);
   command('request_enter');
-};
+}
 const library=el('library'),historyButton=el('historyButton'),libraryStatus=el('libraryStatus');
 const rows=el('rows'),entries=el('entries'),detail=el('detail'),back=el('historyBack');
 let more=false,openedRow;
@@ -48,7 +65,10 @@ function cancelTap(){
   tap=null;
 }
 function resetHistory(){
-  cancelTap();clearTimeout(historyTimer);waiting=null;
+  cancelTap();clearTimeout(historyTimer);
+  if(waiting?.enterUntil)enter.disabled=enterPending || !!current || busy || action.disabled;
+  waiting=null;
+  if(enter.parentElement===library)el('controls').append(enter);
   detail.replaceChildren();rows.replaceChildren();
   detail.hidden=back.hidden=true;
   more=false;openedRow=null;
@@ -72,6 +92,7 @@ function browse(action,fields={}){
   libraryStatus.textContent='';
   historyTimer=setTimeout(()=>{
     waiting=null;
+    controls();
     libraryStatus.textContent='No response. Check your PC.';
   },8000);
   command('library',waiting);
@@ -101,7 +122,7 @@ function addEntry(item){
     if(!canPaste || tap?.button===summary){readEntry(item.id,summary);return}
     cancelTap();
     summary.classList.add('selected');
-    tap={button:summary,timer:setTimeout(()=>browse('paste',{id:item.id}),360)};
+    tap={id:item.id,button:summary,timer:setTimeout(()=>browse('paste',{id:item.id}),360)};
   };
   rows.append(summary);
 }
@@ -114,6 +135,7 @@ function historyReply(m){
   if(!library.open || !waiting || m.request!==waiting.request || m.action!==waiting.action)return;
   const sent=waiting;
   waiting=null;clearTimeout(historyTimer);
+  controls();
   if(m.error){libraryStatus.textContent=m.error;return}
   if(m.action==='list'){
     for(const item of m.items)addEntry(item);
@@ -125,6 +147,13 @@ function historyReply(m){
   }else if(m.action==='paste'){
     libraryStatus.classList.toggle('quiet',m.pasted===true);
     libraryStatus.textContent=m.pasted===true?'Pasted on your PC.':'Paste not confirmed. Check your PC.';
+    if(m.pasted===true && sent.enterUntil && library.open && document.hasFocus()){
+      if(performance.now()<=sent.enterUntil)sendEnter();
+      else{
+        libraryStatus.classList.remove('quiet');
+        libraryStatus.textContent='Paste complete. Tap Enter again to send.';
+      }
+    }
     requestAnimationFrame(loadMore);
   }else{
     detail.append(document.createTextNode(m.text));
@@ -136,7 +165,10 @@ function historyReply(m){
   }
 }
 historyButton.onclick=()=>{
-  resetHistory();library.showModal();browse('list',{offset:0});
+  resetHistory();
+  // Keep a single control and acknowledgement state across both screens.
+  library.append(enter);
+  library.showModal();browse('list',{offset:0});
 };
 back.onclick=()=>{
   clearTimeout(historyTimer);waiting=null;
@@ -153,13 +185,17 @@ library.onclick=e=>{
   if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)closeHistory();
 };
 library.onpointerdown=e=>{
+  if(enter.contains(e.target))return;
   if(tap?.button.contains(e.target))clearTimeout(tap.timer);
   else cancelTap();
 };
 entries.onscroll=()=>{cancelTap();loadMore()};
 library.onpointercancel=cancelTap;
 window.addEventListener('resize',loadMore);
-window.addEventListener('blur',cancelTap);
+window.addEventListener('blur',()=>{
+  cancelTap();
+  if(waiting?.enterUntil){delete waiting.enterUntil;controls()}
+});
 document.addEventListener('visibilitychange',()=>{if(document.hidden && library.open)closeHistory()});
 
 el('host').textContent=location.hostname;

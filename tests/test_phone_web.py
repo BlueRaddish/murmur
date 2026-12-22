@@ -160,8 +160,13 @@ def check(engine,folder,output,light=False):
               const key=document.querySelector('#enter');
               const hidden=getComputedStyle(key).visibility==='hidden' && key.disabled &&
                            key.getAttribute('aria-hidden')==='true' && getComputedStyle(key).pointerEvents==='none';
+              const sheet=rect('#library'),inside=document.querySelector('#library').open;
+              const content=rect(document.querySelector('#detail').hidden?'#entries':'#detail');
               return center>.35 && center<.49 && status.top>rect('header').bottom &&
-                     (!enter.width || (live ? hidden && action.width===rect('#controls').width :
+                     (inside ? (enter.width>=48 && enter.width===enter.height &&
+                       enter.top>=content.bottom && enter.bottom<=sheet.bottom &&
+                       sheet.right-enter.right<24 && enter.right<=sheet.right) :
+                     !enter.width || (live ? hidden && action.width===rect('#controls').width :
                       !hidden && enter.width>=48 && enter.width===enter.height &&
                        enter.left>action.right && Math.abs(enter.right+action.left-innerWidth)<1 &&
                        Math.abs(enter.top-action.top)<1)) &&
@@ -245,8 +250,39 @@ def check(engine,folder,output,light=False):
         preview.tap()
         respond('paste')
         page.get_by_text('Pasted on your PC.',exact=True).wait_for()
-        assert pasted==[records[-1]['text']]
+        assert pasted==[records[-1]['text']] and not enters
+        enter.tap()
+        wait(lambda:len(enters)==1)
+        assert enter.is_disabled()
+        release_enter.set()
+        wait(lambda:enter.get_attribute('data-result')=='ok')
+        assert page.locator('#library').is_visible()
+        # The second key is refused. No retries, and History stays open.
+        enter.tap()
+        wait(lambda:enter.get_attribute('data-result')=='error')
+        assert enters==[None,None]
+        preview.tap()
+        enter.tap()
+        assert enter.is_disabled() and len(enters)==2
+        respond('paste')
+        wait(lambda:len(enters)==3)
+        wait(lambda:enter.is_enabled())
+        assert pasted==[records[-1]['text']]*2
+        # An expired row cannot cause a subsequent Enter.
+        preview.tap()
+        enter.tap()
+        wait(lambda:not phone.library.empty())
+        phone.serve_library(lambda req:dict(request=req['request'],action='paste',error='Expired'))
+        wait(lambda:enter.is_enabled())
+        assert len(enters)==3
+        preview.tap()
+        enter.tap()
         page.keyboard.press('Escape')
+        respond('paste')
+        page.wait_for_timeout(180)
+        assert len(enters)==3 and pasted==[records[-1]['text']]*3
+        enters.clear()
+        release_enter.clear()
         page.set_viewport_size({'width':390,'height':844})
         bounds=[page.locator(k).bounding_box() for k in ('#action','#enter')]
         enter.tap()
@@ -466,7 +502,7 @@ def check(engine,folder,output,light=False):
         page.locator('#leave').click()
         wait(lambda:not phone.connected)
         assert enter.is_hidden() and len(enters)==2
-        assert history_button.is_hidden() and pasted==[records[-1]['text']]
+        assert history_button.is_hidden() and pasted==[records[-1]['text']]*3
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         assert not errors,errors
         print(json.dumps(dict(browser=name,pcm_bytes=len(pcm),negative_auth=True,
