@@ -4,6 +4,33 @@ const action=el('action'), leave=el('leave'), heading=document.querySelector('h1
 const token=location.hash.slice(1);
 history.replaceState(null,'',location.pathname);
 const sheet=el('device'), label=el('label'), reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+const enter=el('enter');
+let canEnter=false,enterPending=false,enterTimer;
+function controls(){
+  enter.hidden=!linked || !canEnter;
+  enter.disabled=enter.hidden || busy || enterPending || action.disabled || !!(current && !mic);
+}
+function enterMessage(message='',result=''){
+  clearTimeout(enterTimer);
+  el('hint').style.visibility=message?'hidden':'';
+  el('enterFeedback').textContent=message;
+  if(result)enter.dataset.result=result;else delete enter.dataset.result;
+  if(message)enterTimer=setTimeout(()=>enterMessage(),result==='ok'?1050:2600);
+}
+enter.onkeydown=e=>{if(e.repeat)e.preventDefault()};
+enter.onclick=()=>{
+  if(enter.disabled || document.hidden)return;
+  enterPending=true;
+  enterMessage();
+  controls();
+  // A lost acknowledgement must never cause another keypress.
+  enterTimer=setTimeout(()=>{
+    enterPending=false;
+    enterMessage('Enter unconfirmed. Check your PC.','error');
+    controls();
+  },4500);
+  command('request_enter');
+};
 el('host').textContent=location.hostname;
 el('devices').onclick=()=>sheet.showModal();
 el('done').onclick=()=>sheet.close();
@@ -194,6 +221,8 @@ function show(title,hint,text,live=false,success=false){
   heading.textContent=title;el('hint').textContent=hint;
   el('badge').textContent=live?'Connected · Recording':linked?'Connected · Mic off':'Mic off';
   action.disabled=!text;label.textContent=text || 'Please wait…';
+  if(!enterPending)enterMessage();
+  controls();
   leave.hidden=!linked;
   el('warning').hidden=!current;
   if(!live){
@@ -225,6 +254,7 @@ function closeLink(reason){
   if(finished)return;
   if(sheet.open)sheet.close();
   finished=true;linked=false;busy=false;awaitingResult=false;clearTimeout(watchdog);release();
+  canEnter=false;enterPending=false;
   cancelAnimationFrame(settleFrame);settleFrame=null;
   if(ws)ws.close();if(ctx)ctx.close().catch(()=>{});
   show('Disconnected',reason+' Start a new browser link in Murmur on your PC.',null);
@@ -296,9 +326,15 @@ function receive(e){
   if(frame[4]!==1 || new DataView(e.data).getUint32(0)!==frame.length-4)throw Error();
   const m=JSON.parse(decode.decode(frame.subarray(5)));
   if(m.palette)tint(m.palette);
-  if(m.op==='state')busy=m.state==='busy';
+  if(m.op==='state'){busy=m.state==='busy';controls()}
   if(m.op==='ping')command('pong');
-  else if(m.op==='hello_ack'){linked=true;ready()}
+  else if(m.op==='hello_ack'){linked=true;canEnter=m.enter===true;ready()}
+  else if(m.op==='enter_result' && enterPending){
+    enterPending=false;
+    if(m.ok===true)enterMessage('Enter sent','ok');
+    else enterMessage('Enter wasn’t sent. Check your PC.','error');
+    controls();
+  }
   else if(m.op==='start')start(m.id);
   else if(m.op==='stop' && current===m.id){
     awaitingResult=!!mic;
@@ -332,7 +368,7 @@ function connect(){
 }
 action.onclick=()=>{
   if(!linked){connect();return}
-  action.disabled=true;
+  action.disabled=true;controls();
   if(current){command('request_stop');label.textContent='Stopping…'}
   else{ctx.resume().catch(()=>{});command('request_start');label.textContent='Starting…'}
   requestTimer=setTimeout(()=>{if(linked && action.disabled)closeLink('Recording request timed out.')},7000);

@@ -10,10 +10,12 @@
 :root {
   color-scheme:dark; --bg:#090d10; --panel:#151d21; --ink:#f2f6f6; --muted:#a5b3b9;
   --mint:#8ee2b9; --warm:#ff958a; --solid:#0b211b;
+  --rim:#ffffff52; --shine:#ffffff24; --glass:#203034;
 }
 :root[data-theme=light] {
   color-scheme:light; --bg:#f4f7f8; --panel:#e2eaed; --ink:#112327; --muted:#41585f;
   --mint:#17664f; --warm:#9d2c2c; --solid:#fff;
+  --rim:#ffffffed; --shine:#ffffffb8; --glass:#e0e9eb;
 }
 * { box-sizing:border-box }
 [hidden] { display:none!important }
@@ -45,6 +47,15 @@ button svg { flex-shrink:0 }
   position:relative; background:var(--panel); color:var(--ink); width:48px; height:48px;
   min-height:48px; margin-left:auto; padding:0; flex-shrink:0;
 }
+header .round,#enter,#action {
+  background-image:linear-gradient(166deg,var(--shine),transparent 49%,#ffffff05 72%,var(--shine));
+  box-shadow:inset 0 1px 1px var(--rim),inset 0 -1px 1px #ffffff39,
+             inset 0 0 0 1px #879ba333,0 4px 12px #0002;
+}
+header .round {
+  background-color:rgba(112,141,155,.14);
+  -webkit-backdrop-filter:blur(14px) saturate(1.3); backdrop-filter:blur(14px) saturate(1.3);
+}
 #theme { margin-left:0 }
 #moon,[data-theme=light] #sun { display:none }
 [data-theme=light] #moon { display:block }
@@ -74,8 +85,37 @@ h1 { font-size:clamp(1.6rem,7.6vw,2rem); font-weight:630; line-height:1.2; lette
 .live h1 { color:var(--accent); font-size:1rem; letter-spacing:0; margin-bottom:8px }
 .live h1::before { content:""; display:inline-block; width:.5em; height:.5em; margin:0 .46em .09em 0; background:currentColor; border-radius:50% }
 p { color:var(--muted); margin:10px auto 0; max-width:330px; line-height:1.45; text-wrap:pretty }
-#hint { margin-top:0 }
-#action { margin:26px auto 0; width:min(100%,310px) }
+#messages { display:grid; place-items:center }
+#messages>* { grid-area:1 / 1; margin:0 }
+#enterFeedback { font-size:.92rem; color:var(--ink) }
+#enterFeedback:empty { display:none }
+#controls {
+  --size:60px;
+  position:relative; display:flex; align-items:center; gap:12px;
+  margin:26px auto 0; width:min(100%,324px);
+}
+#action { flex:1; min-width:0; padding:10px 12px; min-height:var(--size) }
+#enter {
+  width:var(--size); height:var(--size); min-height:var(--size); background-color:var(--glass);
+  color:var(--ink); flex-shrink:0; padding:0;
+}
+#enter:disabled { opacity:.48 }
+#enter[data-result=ok] { color:var(--mint) }
+#enter[data-result=error] { color:var(--warm) }
+#enter svg { display:none }
+#enter:not([data-result]) #returnIcon,#enter[data-result=ok] #okIcon,#enter[data-result=error] #errorIcon { display:block }
+/* Only the connecting surface moves. Each button keeps its own hit area. */
+#neck {
+  position:absolute; right:calc(var(--size) / 2); top:0; width:calc(var(--size) + 12px);
+  height:var(--size); pointer-events:none; opacity:0; transform:scale(.52,.18);
+}
+.live #enter:not([hidden]) + #neck { opacity:1; transform:none }
+@media(prefers-reduced-motion:no-preference) {
+  #neck { transition:opacity 170ms ease,transform 300ms cubic-bezier(.22,.8,.23,1) }
+}
+@media(max-width:350px) {
+  #action { gap:6px; font-size:.97rem }
+}
 #action svg { display:none }
 body.live #action #stopIcon,body.ready #action #micIcon,body.invited #action #linkIcon { display:block }
 #haze,#art { position:absolute; z-index:-1; width:100%; left:0; bottom:0; pointer-events:none }
@@ -105,14 +145,14 @@ dialog p { margin:14px 0 0; font-size:.94rem }
   header { margin-bottom:8vh }
   #spotlight { width:min(98vw,43vh) }
   #hint { font-size:.9rem }
-  #action { margin-top:18px }
+  #controls { margin-top:18px }
 }
 @media(max-height:480px) {
   header { margin-bottom:0 }
   main { gap:14px; padding-top:calc(6px + env(safe-area-inset-top)); padding-bottom:calc(54px + env(safe-area-inset-bottom)) }
   #art { height:calc(42px + env(safe-area-inset-bottom)) }
   #clock { font-size:2.25rem }
-  #action { min-height:48px; margin-top:14px }
+  #controls { --size:48px; margin-top:14px }
   p { margin-top:5px; font-size:.92rem; max-width:390px }
 }
 </style>
@@ -142,13 +182,30 @@ dialog p { margin:14px 0 0; font-size:.94rem }
     <div id="clock"></div>
   </section>
   <footer>
-    <p id="hint" role="status">Your PC can start and stop recording while this page is open.</p>
+    <div id="messages">
+      <p id="hint" role="status">Your PC can start and stop recording while this page is open.</p>
+      <span id="enterFeedback" role="status"></span>
+    </div>
+    <div id="controls">
     <button id="action">
       <svg id="linkIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3M8.5 15.5l7-7"/></svg>
       <svg id="micIcon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="8.5" y="2" width="7" height="13" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 19v3"/></svg>
       <svg id="stopIcon" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="16" height="16" rx="4"/></svg>
       <span id="label">Connect</span>
     </button>
+    <button id="enter" hidden disabled aria-label="Send Enter to PC" title="Send Enter to PC">
+      <svg id="returnIcon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M20 5v6a3 3 0 0 1-3 3H4m5-5-5 5 5 5"/></svg>
+      <svg id="okIcon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+      <svg id="errorIcon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v10m0 5v.2"/></svg>
+    </button>
+    <svg id="neck" viewBox="0 0 72 60" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="bridge"><stop offset=".18" stop-color="var(--accent)"/><stop offset=".82" stop-color="var(--glass)"/></linearGradient>
+      </defs>
+      <path fill="url(#bridge)" d="M21 9C32 20 40 20 51 9A29 29 0 0 0 51 51C40 40 32 40 21 51A29 29 0 0 0 21 9Z"/>
+      <path stroke="var(--rim)" fill="none" d="M21 9C32 20 40 20 51 9M21 51C32 40 40 40 51 51"/>
+    </svg>
+    </div>
   </footer>
   <div id="haze" aria-hidden="true"></div>
   <svg id="art" viewBox="0 0 390 100" preserveAspectRatio="none" aria-hidden="true">

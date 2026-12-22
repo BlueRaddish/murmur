@@ -44,6 +44,12 @@ def check(engine,folder,output,light=False):
     name=engine.name+('-light' if light else '')
     stream=BrowserStream(folder)
     phone=Companion()
+    enters=[]
+    release_enter=threading.Event()
+    def fake_enter():
+        enters.append(phone.session)
+        return release_enter.wait(3) and len(enters)!=2
+    phone.on_enter=fake_enter
     phone.set_palette('#fec987','#8db9fc',True)
     pcm=bytearray()
     errors=[]
@@ -110,7 +116,9 @@ def check(engine,folder,output,light=False):
             assert page.evaluate(r"""() => {
               const style=s=>getComputedStyle(document.querySelector(s));
               function luminance(css){
-                const [r,g,b]=css.match(/\d+/g).map(n=>+n/255)
+                const [red,green,blue,alpha=1]=css.match(/[\d.]+/g).map(Number);
+                const canvas=style('body').backgroundColor.match(/\d+/g).map(Number);
+                const [r,g,b]=[red,green,blue].map((n,i)=>(n*alpha+canvas[i]*(1-alpha))/255)
                   .map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
                 return .2126*r+.7152*g+.0722*b+.05;
               }
@@ -131,7 +139,11 @@ def check(engine,folder,output,light=False):
               const live=document.body.classList.contains('live');
               const haze=!document.querySelector('#haze').hidden;
               const devices=rect('#devices'),theme=rect('#theme');
+              const enter=rect('#enter');
               return center>.35 && center<.49 && status.top>rect('header').bottom &&
+                     (!enter.width || (enter.width>=48 && enter.width===enter.height &&
+                       enter.left>action.right && Math.abs(enter.right+action.left-innerWidth)<1 &&
+                       Math.abs(enter.top-action.top)<1)) &&
                      status.bottom<hint.top && Math.abs(status.left+status.right-innerWidth)<1 &&
                      (rect('#spotlight').width>0)===haze &&
                      !document.querySelector('.ring') && theme.width>=44 && devices.width>=44 &&
@@ -144,6 +156,8 @@ def check(engine,folder,output,light=False):
                 page.evaluate("Promise.all(document.getAnimations().map(a=>a.finished))")
                 page.screenshot(path=str(output/(name+'-'+state+'.png')),full_page=True)
         screen('connect')
+        enter=page.get_by_role('button',name='Send Enter to PC')
+        assert enter.is_hidden()
         page.locator('#action').click()
         if not page.evaluate('!!navigator.mediaDevices && !!window.AudioContext'):
             assert engine.name=='webkit' and sys.platform=='win32'
@@ -160,6 +174,20 @@ def check(engine,folder,output,light=False):
         rest=page.evaluate(heights)
         assert page.evaluate(colors)==['rgb(254,201,135)','rgb(141,185,252)']
         screen('ready')
+        bounds=[page.locator(k).bounding_box() for k in ('#action','#enter')]
+        enter.tap()
+        wait(lambda:len(enters)==1)
+        assert enter.is_disabled()
+        page.evaluate("document.querySelector('#enter').click()")
+        release_enter.set()
+        page.get_by_text('Enter sent',exact=True).wait_for()
+        assert enters==[None] and not pcm
+        screen('enter')
+        enter.tap()
+        page.get_by_text('Enter wasn’t sent.',exact=False).wait_for()
+        assert enters==[None,None] and enter.is_enabled()
+        screen('enter-failure')
+        assert page.locator('#neck').evaluate("e=>getComputedStyle(e).opacity==='0'")
         page.evaluate('window.deny=true')
         page.locator('#action').click()
         page.get_by_text('Allow microphone access',exact=False).wait_for()
@@ -183,6 +211,12 @@ def check(engine,folder,output,light=False):
         assert len(bars)>40 and all(y>=0 and abs(y+h-102)<.001 for y,h in bars)
         assert max(h for y,h in bars)-min(h for y,h in bars)>20
         screen('live')
+        assert [page.locator(k).bounding_box() for k in ('#action','#enter')]==bounds
+        assert page.locator('#neck').evaluate("e=>getComputedStyle(e).opacity==='1'")
+        captured=phone.session
+        enter.tap()
+        page.get_by_text('Enter sent',exact=True).wait_for()
+        assert phone.session==captured and enters==[None,None,captured]
         brightness="['spotlight','haze'].map(id=>+getComputedStyle(document.getElementById(id)).opacity)"
         voiced=page.evaluate(brightness)
         assert .70<voiced[0]<.87 and voiced[0]==voiced[1]
@@ -243,11 +277,14 @@ def check(engine,folder,output,light=False):
         def saw_mint():
             return page.evaluate("samples.some(f=>f.rgb[1]>218)")
         phone.send('state',state='busy')
+        wait(lambda:enter.is_disabled())
+        page.evaluate("document.querySelector('#enter').click()")
         page.locator('#action').click()
         wait(lambda:phone.session is None)
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         page.locator('body.busy').wait_for()
         assert page.locator('#action').is_disabled()
+        assert enter.is_disabled() and len(enters)==3
         wait(lambda:page.evaluate(colors)==working)
         screen('settling')
         wait(lambda:page.evaluate(heights)==rest)
@@ -263,6 +300,7 @@ def check(engine,folder,output,light=False):
         wait(saw_mint)
         screen('success')
         wait(settled)
+        assert enter.is_enabled()
         frames=page.evaluate('samples')
         peak=max(range(len(frames)),key=lambda i:frames[i]['rgb'][1])
         assert any(155<s['rgb'][1]<210 for s in frames[peak:])
@@ -323,6 +361,7 @@ def check(engine,folder,output,light=False):
         page.locator('#devices').click()
         page.locator('#leave').click()
         wait(lambda:not phone.connected)
+        assert enter.is_hidden() and len(enters)==3
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         assert not errors,errors
         print(json.dumps(dict(browser=name,pcm_bytes=len(pcm),negative_auth=True,
