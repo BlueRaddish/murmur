@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 import wave
+from unittest.mock import MagicMock,patch,call
 
 isolated = tempfile.TemporaryDirectory(prefix='murmur-phone-check-')
 os.environ['APPDATA'] = isolated.name
@@ -111,6 +112,30 @@ def app_for(bridge):
         app.audio_seen.append(audio.copy()); return 'Stream fixture sentence.'
     app.transcribe=transcribe
     return app
+
+# Exercise the Windows shortcut path without touching the operator's desktop.
+typist=murmur.Typist.__new__(murmur.Typist)
+typist.kb=MagicMock()
+with patch.object(murmur.ctypes.windll.user32,'GetForegroundWindow',return_value=10) as focus, \
+     patch.object(typist,'foreground_is_ours',return_value=False) as ours, \
+     patch.object(typist,'modifiers_down',return_value=False) as held, \
+     patch.object(murmur.pyperclip,'copy') as copy:
+    held.return_value=True
+    assert not typist.phone_key()
+    held.return_value=False
+    ours.return_value=True
+    assert not typist.phone_key('example')
+    ours.return_value=False
+    assert typist.phone_key()
+    assert typist.kb.tap.call_args_list==[call(murmur.Key.enter)] and not copy.called
+    focus.side_effect=[10,20]
+    assert not typist.phone_key('changed focus')
+    assert not typist.kb.pressed.called
+    focus.side_effect=None
+    assert typist.phone_key('whole transcript')
+    copy.assert_called_with('whole transcript')
+    typist.kb.pressed.assert_called_once_with(murmur.Key.ctrl)
+    assert typist.kb.tap.call_args_list==[call(murmur.Key.enter),call('v')]
 
 peer=SocketPeer(); bridge=Companion()
 keys=[]
