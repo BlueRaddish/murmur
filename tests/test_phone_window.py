@@ -104,13 +104,71 @@ pane.actions[address].f.event_generate('<Return>')
 wait(lambda: cfg['phone_enabled'] and 'Use PC microphone' in pane.actions)
 assert calls[-1]==(address,False,False) and len(calls)==3
 capture('-connected')
-app.phone.connect=original
 assert cfg['phone_enabled'] and isinstance(app.recorder,murmur.PhoneRecorder) and len(saves)==1
+# Reconnect belongs to one paired phone. Losing the link while the pane is
+# hidden must recover without sharing history or interrupting pending speech.
+assert not panel.auto_enabled
+phone_window.paired_devices=lambda: [device]
+win.ctl['phone_reconnect'].event_generate('<Button-1>')
+wait(lambda: panel.auto_enabled and panel.retry_job is not None)
+assert saves[-1]['phone_reconnect']==address
+cfg_file=Path(isolated.name)/'saved.json'
+murmur.save_config(cfg_file,cfg)
+assert murmur.load_config(cfg_file)['phone_reconnect']==address
+time.sleep(.1); root.update()
+capture('-auto')
+app.phone.share_history=True
+app.phone.close()
+app.pending=1
+wait(lambda: address in pane.actions and not pane.scanning)
+assert pane.actions[address].f['text']=='Reconnect'
+capture('-retry')
+win.hide()
+panel.schedule_retry(0)
+root.update()
+assert not panel.connecting and panel.retry_job and len(calls)==3
+app.pending=0
+phone_window.paired_devices=lambda: [dict(device,address='00:00:00:00:00:01')]
+panel.schedule_retry(0)
+wait(lambda: panel.retry_delay==10 and not panel.connecting)
+assert len(calls)==3 and panel.retry_job and 'paired' in panel.error
+phone_window.paired_devices=lambda: [device]
+app.phone.connect=fail
+panel.schedule_retry(0)
+wait(lambda: panel.retry_delay==20 and not panel.connecting)
+assert len(calls)==4 and panel.retry_job
+app.phone.connect=succeed
+panel.schedule_retry(0)
+wait(lambda: app.phone.connected and not panel.connecting)
+assert calls[-1]==(address,False,False) and len(calls)==5
+assert panel.retry_delay==5 and not app.phone.share_history and len(saves)==2
+assert not win.win.winfo_ismapped()
+win.show()
+wait(lambda: 'Use PC microphone' in pane.actions)
+app.phone.connect=original
 app.pending=1; panel.use_pc(); panel.tick()
 assert cfg['phone_enabled'] and 'Finish' in app.phone.status, 'Blocked action feedback disappeared on next tick'
 app.pending=0; panel.use_pc(); panel.tick()
 assert not cfg['phone_enabled'] and type(app.recorder) is murmur.Recorder
-assert not app.phone.connected and len(saves)==2
+assert not app.phone.connected and len(saves)==3
+assert not panel.auto_enabled and panel.retry_job is None and not cfg['phone_reconnect']
+# A cancelled lookup cannot start the socket after the user has switched off.
+started=threading.Event()
+finish=threading.Event()
+def slow_lookup():
+    started.set()
+    assert finish.wait(5)
+    return [device]
+phone_window.paired_devices=slow_lookup
+cfg.update(phone_enabled=True,phone_reconnect=address)
+panel.schedule_retry(0)
+wait(lambda: started.is_set() and 'Stop retrying' in pane.actions)
+click('Stop retrying')
+finish.set()
+wait(lambda: not panel.connecting and address in pane.actions)
+assert not panel.auto_enabled and panel.retry_job is None and not app.phone.connected
+panel.use_pc()
+phone_window.paired_devices=lambda: [device]
 app._capture_starting=True
 assert not panel.available(), 'Input switching was allowed during microphone startup'
 app._capture_starting=False

@@ -113,6 +113,45 @@ def app_for(bridge):
     app.transcribe=transcribe
     return app
 
+# Recreate a desktop launch with a saved device and run the real timer and
+# framing against two socket peers. No window or live Bluetooth link required.
+def check_recovery():
+    import tkinter as tk
+    from phone_window import session_for
+    root=tk.Tcl()
+    bridge=Companion()
+    app=app_for(bridge)
+    address='10:20:30:40:50:60'
+    app.cfg.update(phone_address=address,phone_reconnect=address)
+    saves=[]
+    panel=session_for(root,app,app.cfg,lambda cfg:saves.append(dict(cfg)))
+    def pump(predicate):
+        def progress():
+            root.eval('update')
+            return predicate()
+        eventually(progress,seconds=8)
+    peers=[]
+    def factory(lab):
+        assert not lab
+        peers.append(SocketPeer())
+        return peers[-1]
+    with patch('phone_bluetooth.BluetoothStream',side_effect=factory), patch(
+            'phone_window.paired_devices',return_value=[dict(address=address)]):
+        panel.schedule_retry(0)
+        pump(lambda: bridge.connected and not panel.connecting and peers[0].messages)
+        assert not peers[0].messages[0]['history'] and not saves
+        peers[0].close()
+        pump(lambda: not bridge.connected)
+        pump(lambda: len(peers)==2 and bridge.connected and not panel.connecting and peers[1].messages)
+        assert not peers[1].messages[0]['history'] and not peers[1].messages[0]['paste']
+        assert not saves and panel.retry_job
+        panel.use_pc()
+        assert not panel.retry_job and not panel.auto_enabled and peers[1].closed
+        assert saves[-1]['phone_reconnect']==''
+    print('Saved-device startup and dropped Bluetooth session recovered over socket fixtures')
+
+check_recovery()
+
 # Exercise the Windows shortcut path without touching the operator's desktop.
 typist=murmur.Typist.__new__(murmur.Typist)
 typist.kb=MagicMock()
