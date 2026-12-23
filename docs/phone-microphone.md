@@ -1,10 +1,10 @@
 # Phone microphone
 
-This local feature branch is based on d6e7190, retaining the installed hotkey,
-colour, resource and private Hub integration fixes. It adds a native Android
-companion and an opt-in phone capture path in Murmur. No cloud service or virtual
-audio driver is involved. The phone's built-in mic is explicitly requested;
-unavailable or changed routes fail rather than silently selecting a headset.
+Murmur can use the built-in microphone on an Android phone over paired
+Bluetooth. An optional browser companion works over local Wi-Fi. Both send
+audio directly to the PC for transcription without a cloud service or
+virtual audio driver. On Android, Murmur Mic requests the built-in mic and
+stops if the audio route changes or becomes unavailable.
 
 The primary loop is pair in OS settings → choose the approved PC in Murmur Mic
 and enable its link → click its row under Devices → External connections →

@@ -12,15 +12,16 @@ your own terms is handed to Whisper as a prompt so it prefers those spellings.
 ## Shared Promptify engine
 
 [Prompting](https://github.com/BlueRaddish/prompting) owns the rubric, provider
-adapters, login flows, context lookup, and their tests. Keep that checkout next
-to this one. The editable dependency in requirements.txt picks up edits on
-restart. To adopt a reviewed upstream update, run
+adapters, login flows, context lookup, and their tests. Source builds require
+access to that private repository. Keep both checkouts on `main` in sibling
+folders named `murmur` and `prompting`. The editable dependency picks up changes
+on restart. To adopt a reviewed upstream update, run
 `git -C ../prompting pull --ff-only`, then `python tests/test_prompting_integration.py`.
 Run the three package tests and the desktop UI checks in test.sh before
 rebuilding the Windows app with build.ps1. The packaged app embeds the code
 and rubric at build time. It runs without access to the private repo.
 
-## External connections (local preview)
+## External connections
 
 The Android **Murmur Mic** companion sends its built-in microphone audio to
 Murmur over paired, encrypted Bluetooth. Transcription still runs on the PC.
