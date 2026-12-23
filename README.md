@@ -28,12 +28,13 @@ Pair the devices, choose the PC in the phone app and enable its link, then open
 **Devices** (Ctrl+5) on the PC. In **External connections → Companion app**,
 click the paired phone to connect. The tray’s **External connections** shortcut
 opens this same view. Find browser Wi-Fi, Lab and pairing under **More options**.
-Record from the phone or use the existing Ctrl+Win gestures. **Use PC microphone**
-in the setup panel restores local capture.
+Connect additional phones in the same list. Record on any connected device,
+one take at a time. **Use mic** selects a phone for Ctrl+Win gestures.
+**Disconnect** removes one link. **Use PC microphone** closes all links.
 
-While connected, enable **Auto-reconnect** to use this paired phone after
-a Bluetooth interruption or desktop restart. **Reconnect** retries immediately
-from the device list. Automatic links keep transcript history private.
+Turn on **Auto-reconnect** for each Bluetooth Mic phone you want back after
+a dropped link or desktop restart. Each retries independently. Automatic
+connections keep history private. Lab and browser sessions connect manually.
 
 Tap the return arrow to send Enter to the focused PC app between takes.
 During recording, **Stop & transcribe** fills the entire control row.

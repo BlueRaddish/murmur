@@ -24,28 +24,34 @@ phone may still need you to open Murmur Mic and tap Connect on the phone.
 Use **Pair in Windows** for first-time pairing, then Refresh. Look under
 **More options** for Wi-Fi, Lab and the Windows pairing shortcut.
 
-The recorder switches after the handshake while capture is idle. Cancel
-stops a pending connection. Use PC microphone restores local capture.
-Leaving the pane revokes an unused QR link and clears pending sharing consent.
-A connected phone stays connected until you disconnect or quit Murmur. A lost link cancels the active take and releases
-the capture lease. Already committed streaming text cannot be retracted.
+Connect more devices from the same pane. Cancelling a pending connection
+or failing to connect leaves other devices online. Leaving the pane revokes
+an unused QR invitation and clears pending sharing consent.
 
-### Reconnect a paired phone
+Record on any connected device. Only one device can record at a time.
+The phone that starts a take becomes the **Desktop mic** for PC shortcuts.
+Choose **Use mic** on another row while idle to change that selection.
+If the recording phone drops, Murmur cancels its take. Text already typed
+by streaming stays in the focused app. Losing a different phone leaves
+the take running.
 
-Choose **Devices** (Ctrl+5) and turn on **Auto-reconnect** under the
-connected Murmur Mic phone. This opt-in applies only to that paired phone.
-It works with the desktop window closed and after restarting Murmur. Keep
-Murmur Mic listening on the phone. If its service stopped, open the phone
-app and tap Connect. No new take starts automatically.
+**Disconnect** ends just that device’s link and its automatic retries.
+Murmur falls back to another connected mic or, if none remain, local input.
+**Use PC microphone** closes all companion links and turns off all retries.
 
-When the link drops, a check runs within two seconds. Failures space retries
-out from five seconds to one minute. Click **Reconnect** beside the last
-phone to try immediately. Switch off Auto-reconnect between attempts or
-choose **Stop retrying** during a retry. Switching to the PC microphone,
-another phone, Lab or Wi-Fi ends the preference. Pairing stays under Windows
-control. Auto-reconnect never grants history access. To share again, select
-Share transcription history and click Reconnect on the disconnected phone,
-or choose Use PC microphone first if already connected.
+### Reconnect paired phones
+
+In **Devices** (Ctrl+5), turn on **Auto-reconnect** for each connected
+Bluetooth Mic phone you want to reconnect. Every enabled phone can return
+after a dropped link or Murmur restart, even with the window closed.
+Keep Murmur Mic listening on each phone. If its service stopped, open
+the phone app and tap Connect. No new take starts automatically.
+
+Retries run while idle and back off from five seconds to one minute.
+Choose **Reconnect** to try immediately. Turn off Auto-reconnect between
+attempts or choose **Stop retrying** during a retry. Changing the desktop
+mic keeps the other phones’ preferences. Lab and browser sessions require
+manual setup. Automatic connections always keep history private.
 
 The phone uses a user-started foreground service with a persistent notification.
 Its built-in microphone stays off while waiting. A screen-off connection can
@@ -88,7 +94,7 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Manual Enter and History
 
-Windows 1.7.0 supports these controls in Mic, Lab and the browser. Focus the
+Windows 1.8.0 supports these controls in Mic, Lab and the browser. Focus the
 intended PC field before using them. The circular return arrow presses **Enter**
 once between takes. As recording starts, the arrow fades and its circle
 slides into **Stop & transcribe**. The entire row stops recording immediately,
@@ -100,7 +106,9 @@ a modifier is held. Check the focused field if a tap is unconfirmed.
 
 To browse recent transcripts, enable **Share transcription history**
 in Devices before connecting or creating a browser QR
-code. For an existing link choose **Use PC microphone** first, then reconnect.
+code. This applies to the next manual connection. To change access for
+a connected device, choose **Disconnect** on its row, set the sharing
+option and reconnect. Re-enable Auto-reconnect if desired.
 The command-line equivalent for a paired device is
 `--connect-phone PAIRED_ADDRESS --share-phone-history`. Sharing ends on disconnect.
 
@@ -130,15 +138,15 @@ Install the Lab APK alongside Murmur Mic. Its history icon opens a separate
 view. Choose **Preview sample history** while disconnected for an offline tour.
 The preview uses examples built into the app.
 
-1. To use actual PC history, choose **Use PC microphone** in the PC setup
-   panel to end the regular link. Select your PC in Lab and tap **Connect**.
+1. If this phone is connected in Mic, click **Disconnect** on its row.
+   Select your PC in Lab and tap **Connect**.
 2. On the PC choose **Devices → More options → Open Lab**. Choose **Connect and share** beside the paired phone.
 3. Open History on the phone. Double-tap an entry to read it and any saved
    Promptify drafts. Scroll the list to fetch earlier entries. Long entries may
    load in several parts. Very long saved prompts may be shortened and are marked.
 4. **Open Promptify on PC** selects the entry on the desktop. Starting a new
    draft still takes a separate action on the PC.
-5. To return, choose **Use PC microphone**, connect in Murmur Mic, then
+5. To return, disconnect the Lab row, connect in Murmur Mic, then
    click the phone in **Devices** on the PC.
 
 Lab uses a separate Bluetooth service ending in `45f2` and an explicit Lab
@@ -173,9 +181,9 @@ Select the PC address reachable from the phone. Avoid virtual adapter addresses.
 4. Tap **Connect**. Recording can now be requested from either
    device. Allow mic access when prompted. Keep this tab visible and the device
    awake. The browser chooses its input, so disconnect headsets to prefer the
-   integrated mic. Hiding the page during recording cancels that take. Reopen
-   the PC panel and create a new code after disconnecting. **Use PC microphone**
-   returns to local input.
+   integrated mic. Hiding the page during recording cancels that take.
+   Create a new QR code for each additional browser or to reconnect.
+   **Disconnect** closes one session. **Use PC microphone** ends them all.
 
 The selected interface listens on a random TLS port only on request. A random
 token is sent in the URL fragment and presented through the secure WebSocket.
@@ -302,7 +310,9 @@ fixture does not establish a Bluetooth radio connection. A successful runner mus
 return `passed=true`, not merely an ADB exit code of zero.
 
 Automated stream fixtures validate framing, tail draining, stale IDs, rapid
-start/stop, disconnect recovery and lease cleanup. They are stream-level
+start/stop, disconnect recovery and lease cleanup. Two-device fixtures check
+recording ownership, history isolation, startup recovery and independent
+retries. They are stream-level
 substitutes for Bluetooth. Actual native RFCOMM socket creation and paired-device
 enumeration can run on this PC. Android emulator UI checks cannot establish a
 real phone's Bluetooth, microphone route or screen-off reliability. Those require
