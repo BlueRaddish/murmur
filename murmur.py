@@ -119,7 +119,8 @@ DEFAULTS = {"model": "base.en", "device": "cpu", "language": None, "mic": None, 
             "vault_path": None, "vault_exclude": [], "vault_ack": False}
 from plugins import DEFAULTS as PLUGIN_DEFAULTS
 DEFAULTS.update(PLUGIN_DEFAULTS)
-DEFAULTS.update({"phone_enabled": False, "phone_address": "", "phone_reconnect": ""})
+DEFAULTS.update({"phone_enabled": False, "phone_address": "", "phone_reconnect": "",
+                 "phone_reconnect_devices": []})
 
 
 def since_launch() -> str:
@@ -615,11 +616,8 @@ class Murmur:
         log(f"model ready  {since_launch()}")
         from phone_input import Companion
         self.phone = Companion()
-        self.phone.set_palette(*phone_palette(cfg))
-        self.phone.on_enter = self._phone_enter
-        self.phone.on_action = self._phone_action
-        self.phone.on_lost = self._phone_lost
-        self.phone.on_ready = self._phone_ready
+        self.phones = ()  # admitted links, published together by the Tk session manager
+        self._configure_phone(self.phone)
         self.recorder = PhoneRecorder(self.phone) if cfg.get("phone_enabled") else Recorder(cfg["mic"])
         self.typist = Typist()
         self.on_state = on_state or (lambda s: None)
@@ -895,41 +893,107 @@ class Murmur:
                     self.pending -= 1
                     self._set("busy" if self.pending else "idle")
 
-    def _phone_enter(self):
+    def _configure_phone(self, phone):
+        """Bind callbacks to the initiating link, never whichever phone is selected later."""
+        phone.set_palette(*phone_palette(self.cfg))
+        phone.on_enter = lambda: self._phone_enter(phone)
+        phone.on_request = lambda action, gen, token: self._phone_action(action, phone, gen, token)
+        phone.on_lost = lambda: self._phone_lost(phone)
+        phone.on_ready = lambda token: self._phone_ready(token, phone)
+
+    def _select_phone(self, phone):
+        """Caller holds ctl and has checked that no take owns the recorder."""
+        if phone is not self.phone or getattr(self.recorder, "companion", None) is not phone:
+            self.recorder = PhoneRecorder(phone)
+            self.phone = phone
+
+    def _phone_admitted(self, phone):
+        return (self.cfg.get("phone_enabled") and phone.connected
+                and (phone is self.phone or phone in getattr(self, "phones", ())))
+
+    def _phone_enter(self, source=None):
         # The reader holds the connection lock. Never wait for capture control
         # or replay a key after a stop, a modifier release or a source switch.
         if not self.ctl.acquire(blocking=False):
             return False
         try:
-            if (not self.cfg.get("phone_enabled") or self.pending or self._voice_active()
+            phone = source or self.phone
+            if (not self._phone_admitted(phone) or self.pending or self._voice_active()
+                    or (phone is not self.phone and self.recording)
+                    or self._preparing or self.chord_arming
                     or self.state not in ("idle", "persistent", "recording")):
                 return False
             return self.typist.phone_key()
         finally:
             self.ctl.release()
 
-    def _phone_action(self, action):
-        if not self.cfg.get("phone_enabled"):
-            try:
-                self.phone.send("state", state="select_phone")
-            except Exception:
-                pass
-            return
-        if action == "request_start":
-            self.start(persistent=True)
-        elif action == "request_stop":
-            self.stop()
-
-    def _phone_lost(self):
+    def _phone_action(self, action, source=None, generation=None, token=None):
+        phone = source or self.phone
         with self.ctl:
+            if generation is not None and generation != phone.generation:
+                return
+            if not self._phone_admitted(phone):
+                phone.notify("state", state="select_phone")
+                return
+            if action == "request_stop":
+                # A delayed Stop cannot end another device's take or a later
+                # recording on the same socket, even if its callback was queued.
+                if phone is self.phone and (generation is None or token == phone.session):
+                    self.stop()
+                return
+            if action == "request_start":
+                if (self.recording or self.pending or self._preparing or self.chord_arming
+                        or getattr(self, "_capture_starting", False)
+                        or getattr(self, "_remote_finishing", False)
+                        or (self._voice_active() and not self.plugins.local_input)):
+                    if phone is not self.phone or not self.recording:
+                        phone.notify("state", state="error", message="Finish the current take first.")
+                    return
+                self._select_phone(phone)
+                self.start(persistent=True)
+
+    def _phone_lost(self, source=None):
+        with self.ctl:
+            if source is not None and source is not self.phone:
+                return
             if self.phone.error and self.recording and getattr(self.recorder, "async_stop", False):
                 self._discard_locked()
 
-    def _phone_ready(self, token):
+    def _phone_ready(self, token, source=None):
         with self.ctl:
+            if source is not None and source is not self.phone:
+                return
             if (self.recording and getattr(self.recorder, "async_stop", False)
                     and self.phone.session is not None and str(self.phone.session) == token):
                 self._set("persistent" if self.persistent else "recording")
+
+    def _phone_paste(self, text):
+        # Called under a companion lock, so never wait for capture control.
+        if not self.ctl.acquire(blocking=False):
+            return False
+        try:
+            if self.recording or self.pending or self.state != "idle" or self._voice_active():
+                return False
+            return self.typist.phone_key(text)
+        finally:
+            self.ctl.release()
+
+    def _serve_phone_history(self, history, open_prompt):
+        """Tk owns History. Consent, Lab access and replies belong to each socket."""
+        from phone_library import reply
+        for phone in self.phones:
+            if not phone.share_history or phone.library.empty():
+                continue
+
+            def handle(request, source=phone):
+                if (self.recording or self.pending or self._preparing or self.chord_arming
+                        or not self._phone_admitted(source)):
+                    return dict(request=request.get("request"), action=request.get("action"),
+                                error="Finish recording and connecting first.")
+                # Paste and Enter (even on different links) must not race the clipboard.
+                return reply(history, request, open_prompt if source.lab else None, self._phone_paste)
+
+            phone.serve_library(handle)
 
     def triple_tap(self) -> None:
         plugins = getattr(self, "plugins", None)
@@ -1330,8 +1394,12 @@ class Murmur:
 
     def quit(self) -> None:
         phone = getattr(self, "phone", None)
+        session = getattr(self, "phone_session", None)
+        if session is not None:
+            session.shutdown()
         if phone is not None:
-            phone.close()  # cancel a start handshake before waiting for the control lock
+            for link in {*getattr(self, "phones", ()), phone}:
+                link.close()  # cancel handshakes before waiting for the control lock
         with self.ctl:
             self._cancel_preparing_locked()
             if phone is not None:
@@ -1380,7 +1448,6 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
     import pystray
     from overlay import Overlay, set_dpi_aware
     from window import AppWindow, History
-    from phone_library import reply as library_reply
     from prompting import promptify
     from prompting import vault
     from plugins import PluginManager
@@ -1407,7 +1474,10 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
         plugins.sync_config()
         overlay.configure(c)
         if holder["app"]:
-            holder["app"].phone.set_palette(*phone_palette(c))
+            app = holder["app"]
+            palette = phone_palette(c)
+            for link in {*app.phones, app.phone}:
+                link.set_palette(*palette)
         # a colour change in Settings must reach the tray now, not at the next state change
         if plugins.active and not plugins.local_input:
             plugin_changed.set()
@@ -1496,17 +1566,17 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
                 app = holder["app"]
                 if paired:
                     panel = session_for(root, app, cfg, on_save)
-                    panel.start_connection(connect_phone.upper(), share=share_phone_history)
+                    link = panel.start_connection(connect_phone.upper(), share=share_phone_history)
                     def report():
-                        if panel.connecting:
+                        if link and link.connecting:
                             root.after(250, report)
                         else:
-                            log("Phone link ready" if app.phone.connected else "Phone link failed")
+                            log("Phone link ready" if link and link.live else "Phone link failed")
                     report()
                 else:
                     log("Phone not paired")
             root.after(0, connect_paired)
-        elif cfg.get("phone_enabled") and cfg.get("phone_reconnect"):
+        if cfg.get("phone_enabled") and (cfg.get("phone_reconnect_devices") or cfg.get("phone_reconnect")):
             from phone_window import session_for
             root.after(0, lambda: session_for(root, holder["app"], cfg, on_save).schedule_retry(0))
         if cfg.get("voice_enabled") and cfg.get("voice_autostart"):
@@ -1533,14 +1603,8 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
                 icon.update_menu()
             overlay.tick()
             app = holder["app"]
-            if app and app.phone.share_history and not app.phone.library.empty():
-                def handle_library(request):
-                    if app.recording or app.pending or not cfg.get("phone_enabled"):
-                        return dict(request=request.get("request"),action=request.get("action"),
-                                    error="Finish recording and connecting first.")
-                    return library_reply(history,request,win.open_phone_prompt if app.phone.lab else None,
-                                         app.typist.phone_key if app.state=="idle" and not app._voice_active() else None)
-                app.phone.serve_library(handle_library)
+            if app and app.phones:
+                app._serve_phone_history(history, win.open_phone_prompt)
         except Exception as e:   # a draw bug must not stop the timer (the overlay would freeze)
             log(f"overlay: {e}")
         root.after(FRAME_MS, tick)
