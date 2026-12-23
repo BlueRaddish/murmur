@@ -19,6 +19,7 @@ class Companion:
         self.on_audio = lambda data: None
         self.on_enter = None
         self.on_action = lambda action: None
+        self.on_request = None  # desktop routes control with the socket and take frozen at receipt
         self.on_lost = lambda: None
         self.on_ready = lambda token: None
         self.on_status = lambda: None
@@ -150,7 +151,10 @@ class Companion:
                 elif op == 'library' and self.share_history:
                     self.library.put_nowait((generation,msg))
                 elif op in ('request_start','request_stop'):
-                    threading.Thread(target=self.on_action,args=(op,),daemon=True).start()
+                    if self.on_request is not None:
+                        threading.Thread(target=self.on_request,args=(op,generation,self.session),daemon=True).start()
+                    else:
+                        threading.Thread(target=self.on_action,args=(op,),daemon=True).start()
                 elif op != 'pong':
                     raise ValueError('Unknown phone command')
         except Exception as exc:
@@ -251,8 +255,8 @@ class Companion:
             self.started.set()
             self.ended.set()
             self.start_sent.set()
-        self.close()
-        self._status('Disconnected · '+message)
+            self.close()
+            self._status('Disconnected · '+message)
         threading.Thread(target=self.on_lost,daemon=True).start()
 
     def close(self):
