@@ -4,7 +4,7 @@ import queue
 import threading
 import tkinter as tk
 
-from phone_bluetooth import companion_devices
+from phone_bluetooth import companion_devices, paired_devices
 from window import _Btn, _Row, H_CTL, PAD_TOP, SP, ellipsize
 
 
@@ -24,14 +24,55 @@ class PhoneSession:
         self.browser = None
         self.address = cfg.get('phone_address', '')
         self.error = ''
+        self.retry_job = None
+        self.automatic = False
+        self.choosing = False
+        self.retry_delay = 5
+
+    @property
+    def auto_enabled(self):
+        target = self.cfg.get('phone_reconnect')
+        return bool(target and self.cfg.get('phone_enabled') and target == self.cfg.get('phone_address'))
+
+    def set_auto(self, enabled):
+        if enabled and (not self.app.phone.connected or self.browser or self.app.phone.lab):
+            return
+        self.cfg['phone_reconnect'] = self.address if enabled else ''
+        self.on_save(self.cfg)
+        self.schedule_retry()
+
+    def stop_retry(self):
+        if self.retry_job is not None:
+            self.root.after_cancel(self.retry_job)
+            self.retry_job = None
+
+    def schedule_retry(self, delay=2):
+        self.stop_retry()
+        if self.auto_enabled and not self.connecting:
+            self.retry_job = self.root.after(delay * 1000, self.retry)
+
+    def retry(self):
+        self.retry_job = None
+        if not self.auto_enabled or self.connecting:
+            return
+        if self.app.phone.connected or self.choosing or not self.available():
+            self.schedule_retry()
+            return
+        # Never replay history consent, a Lab handshake or a browser invitation.
+        self.start_connection(self.cfg['phone_reconnect'], automatic=True)
 
     def available(self):
         return not (self.app.recording or self.app.pending or getattr(self.app,'_capture_starting',False) or getattr(self.app,'_preparing',None) or getattr(self.app,'chord_arming',None))
 
-    def start_connection(self,address,browser=None,lab=False,share=False):
+    def start_connection(self,address,browser=None,lab=False,share=False,automatic=False):
         if self.connecting or self.app.phone.connected or not self.available():
             self.app.phone._status('Finish dictation and disconnect the other phone first.')
             return
+        self.stop_retry()
+        self.automatic = automatic
+        if not automatic and self.auto_enabled and (lab or browser or self.cfg['phone_reconnect'] != address):
+            # An explicit switch supersedes the previous retry, even if it fails.
+            self.set_auto(False)
         self.browser = browser
         self.connecting = True
         self.connection_generation += 1
@@ -40,6 +81,8 @@ class PhoneSession:
         self.error = ''
         def work():
             try:
+                if automatic and not any(d['address'] == address for d in paired_devices()):
+                    raise OSError('Check Bluetooth and make sure this phone is still paired.')
                 self.app.phone.connect(address,(lambda:browser) if browser else None,
                                        cancelled=lambda:generation != self.connection_generation,lab=lab,share_history=share)
                 if generation == self.connection_generation:
@@ -61,6 +104,8 @@ class PhoneSession:
         self.connecting = False
         self.result = None
         self.app.phone.close()
+        if self.auto_enabled:
+            self.set_auto(False)
         self.app.phone._status('Connection cancelled')
 
     def use_pc(self):
@@ -78,6 +123,8 @@ class PhoneSession:
             self.result = None
             self.app.phone.close()
             self.app.recorder = module.Recorder(self.cfg.get('mic'))
+            self.stop_retry()
+            self.cfg['phone_reconnect'] = ''
             self.cfg['phone_enabled'] = False
             self.on_save(self.cfg)
             self.error = ''
@@ -88,6 +135,7 @@ class PhoneSession:
     def tick(self):
         if self.connecting and self.result is None:
             self.root.after(100, self.tick)
+            return
         if self.result is not None:
             okay,value = self.result
             self.result = None
@@ -99,11 +147,17 @@ class PhoneSession:
                 self.app.recorder.companion is self.app.phone)
             if okay and not self.app.phone.connected:
                 okay,value = False,self.app.phone.status
+            if okay:
+                self.retry_delay = 5
+                # A different phone or transport must never inherit this preference.
+                if self.app.phone.lab or self.cfg.get('phone_reconnect') != value:
+                    self.cfg['phone_reconnect'] = ''
             if okay and already_phone:
                 # Reconnection can race the phone's first Record press. There is
                 # no source change to make, so keep that live recording intact.
-                self.cfg['phone_address'] = value
-                self.on_save(self.cfg)
+                if not self.automatic or self.cfg.get('phone_address') != value:
+                    self.cfg['phone_address'] = value
+                    self.on_save(self.cfg)
             elif okay:
                 acquired = self.app.ctl.acquire(blocking=False)
                 try:
@@ -121,6 +175,11 @@ class PhoneSession:
             else:
                 self.error = value
                 self.app.phone._status(value)
+            if okay:
+                self.schedule_retry()
+            elif self.auto_enabled:
+                self.schedule_retry(self.retry_delay)
+                self.retry_delay = min(60, self.retry_delay * 2)
 
 
 class ConnectionPane:
@@ -166,6 +225,8 @@ class ConnectionPane:
             return
         self.active = False
         self.ui._cancel('connections')
+        if self.session:
+            self.session.choosing = False
         if self.session and self.session.browser and self.session.connecting:
             self.session.cancel()
         self.page = 'devices'
@@ -225,7 +286,7 @@ class ConnectionPane:
         # A late Bluetooth inquiry must not replace an open Wi-Fi form or QR.
         scan = (self.devices, self.scanning, self.scan_error) if self.page != 'wifi' else None
         return (self.page, self.more, scan, s.connecting, phone.connected, phone.status,
-                s.error, s.cfg.get('phone_enabled'))
+                s.error, s.cfg.get('phone_enabled'), s.auto_enabled)
 
     def change(self, page):
         self.share = False
@@ -261,9 +322,11 @@ class ConnectionPane:
     def render(self):
         ui, s = self.ui, self.session
         phone = s.app.phone
+        s.choosing = self.page != 'devices' or self.more or self.share
         self.snapshot = self.signature()
         focus = ui.win.focus_get()
-        history_focus = focus is not None and focus is ui.ctl.get('share_history')
+        focused_toggle = next((key for key in ('share_history', 'phone_reconnect')
+                               if focus is not None and focus is ui.ctl.get(key)), None)
         old = next((k for k, b in getattr(self, 'actions', {}).items() if b.f is focus), None)
         for child in self.body.winfo_children():
             child.destroy()
@@ -277,14 +340,18 @@ class ConnectionPane:
             if not name:
                 name = 'Browser over Wi-Fi' if s.browser else s.address or 'Companion app'
             group = ui._voice_group(self.body, 'Companion app', first=True)
-            status = 'Connecting…' if s.connecting else 'Connected'
+            status = 'Connected'
+            if s.connecting:
+                status = 'Reconnecting…' if s.automatic else 'Connecting…'
             if phone.lab:
                 status += ' · Murmur Lab'
             row = self.device_row(group, name, status)
             if s.connecting:
-                self.action(row.right, 'Cancel', s.cancel)
+                self.action(row.right, 'Stop retrying' if s.automatic else 'Cancel', s.cancel)
             else:
                 self.action(row.right, 'Use PC microphone', s.use_pc)
+                if not s.browser and not phone.lab:
+                    self.auto_option(group)
                 _Row(ui, group, 'Transcription history', 'Shared for this connection' if phone.share_history
                      else 'Private · reconnect to share')
             if 'Finish' in phone.status or 'Retrying' in phone.status:
@@ -296,8 +363,8 @@ class ConnectionPane:
             self.bluetooth()
         if old in self.actions:
             self.actions[old].f.focus_set()
-        elif history_focus and ui.ctl['share_history'].winfo_exists():
-            ui.ctl['share_history'].focus_set()
+        elif focused_toggle and ui.ctl[focused_toggle].winfo_exists():
+            ui.ctl[focused_toggle].focus_set()
 
     def action(self, parent, text, command, key=None, kind='secondary'):
         button = _Btn(self.ui, parent, text, command, kind=kind)
@@ -342,6 +409,8 @@ class ConnectionPane:
             row = self.device_row(group, name, desc)
             cmd = (lambda a=address: self.start(a)) if device['paired'] else self.pair
             label = ('Connect and share' if lab else 'Connect') if device['paired'] else 'Pair in Windows'
+            if not lab and device['paired'] and address == s.cfg.get('phone_address'):
+                label = 'Reconnect'
             button = self.action(row.right, label, cmd, address)
             for w in (row.label, row.desc, row.left, row.head, row.frame, row.right.master):
                 w.configure(cursor='hand2')
@@ -349,8 +418,12 @@ class ConnectionPane:
         if lab:
             self.note('Connecting Lab shares saved transcripts and prompts until you disconnect.')
         else:
+            if s.auto_enabled:
+                self.auto_option(group)
             self.history_option(group)
-        if s.error or 'Finish' in s.app.phone.status:
+        if s.auto_enabled and not lab and not s.choosing:
+            self.note('Retrying automatically. Make sure Bluetooth is on and Murmur Mic is listening.')
+        elif s.error or 'Finish' in s.app.phone.status:
             self.note(s.error or s.app.phone.status, True)
         elif s.cfg.get('phone_enabled') and not lab:
             self.note('Phone disconnected. Reconnect or switch to the PC microphone.')
@@ -379,10 +452,18 @@ class ConnectionPane:
                 row = _Row(ui, other, 'Pair a new phone')
                 self.action(row.right, 'Pair in Windows', self.pair)
 
+    def auto_option(self, group):
+        s = self.session
+        row = _Row(self.ui, group, 'Auto-reconnect',
+                   'Retry this phone after a drop or restart. Automatic links keep history private.')
+        self.ui._toggle(row.right, s.auto_enabled, key='phone_reconnect',
+                        on_change=lambda: s.set_auto(not s.auto_enabled), persist=False)
+
     def history_option(self, group):
         row = _Row(self.ui, group, 'Share transcription history', 'Read and paste saved transcripts for this connection only')
         def toggle():
             self.share = not self.share
+            self.session.choosing = self.page != 'devices' or self.more or self.share
         self.ui._toggle(row.right, self.share, key='share_history', on_change=toggle, persist=False)
 
     def pair(self):

@@ -119,7 +119,7 @@ DEFAULTS = {"model": "base.en", "device": "cpu", "language": None, "mic": None, 
             "vault_path": None, "vault_exclude": [], "vault_ack": False}
 from plugins import DEFAULTS as PLUGIN_DEFAULTS
 DEFAULTS.update(PLUGIN_DEFAULTS)
-DEFAULTS.update({"phone_enabled": False, "phone_address": ""})
+DEFAULTS.update({"phone_enabled": False, "phone_address": "", "phone_reconnect": ""})
 
 
 def since_launch() -> str:
@@ -1506,6 +1506,9 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
                 else:
                     log("Phone not paired")
             root.after(0, connect_paired)
+        elif cfg.get("phone_enabled") and cfg.get("phone_reconnect"):
+            from phone_window import session_for
+            root.after(0, lambda: session_for(root, holder["app"], cfg, on_save).schedule_retry(0))
         if cfg.get("voice_enabled") and cfg.get("voice_autostart"):
             plugins.toggle()
         # build the window now, hidden, so the first triple-tap costs a deiconify (measured
