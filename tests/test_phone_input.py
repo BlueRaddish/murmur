@@ -44,7 +44,8 @@ for bad in (struct.pack('!I',0),struct.pack('!I',MAX_FRAME+1),struct.pack('!IB',
     else: raise AssertionError('Malformed frame was accepted')
 
 class SocketPeer:
-    def __init__(self,pcm=None):
+    def __init__(self,pcm=None,lab=False):
+        self.lab=lab
         self.pc,self.phone=socket.socketpair()
         self.pc.settimeout(8); self.phone.settimeout(8)
         self.writer=Writer(self.phone)
@@ -66,7 +67,7 @@ class SocketPeer:
             s.close()
     def run(self):
         try:
-            self.writer.command('hello',version=1,rate=16000,format='s16le-mono')
+            self.writer.command('hello',version=1,rate=16000,format='s16le-mono',lab=self.lab)
             self.messages.append(control(read_frame(self.phone)[1]))
             assert self.messages[0]['op']=='hello_ack'
             while True:
@@ -89,7 +90,7 @@ class SocketPeer:
                     split=(len(self.pcm)//4)*2
                     for i in range(split,len(self.pcm),640): self.writer.send(PCM,token.bytes+self.pcm[i:i+640])
                     self.writer.command('ended',id=str(token))
-                elif op not in ('state','complete','enter_result'): raise AssertionError(op)
+                elif op not in ('state','complete','enter_result','library'): raise AssertionError(op)
         except (EOFError,OSError):
             pass
         except Exception as exc:
@@ -144,13 +145,88 @@ def check_recovery():
         pump(lambda: not bridge.connected)
         pump(lambda: len(peers)==2 and bridge.connected and not panel.connecting and peers[1].messages)
         assert not peers[1].messages[0]['history'] and not peers[1].messages[0]['paste']
-        assert not saves and panel.retry_job
+        assert not saves and panel.job is not None
         panel.use_pc()
-        assert not panel.retry_job and not panel.auto_enabled and peers[1].closed
+        assert not panel.links and peers[1].closed
         assert saves[-1]['phone_reconnect']==''
     print('Saved-device startup and dropped Bluetooth session recovered over socket fixtures')
 
 check_recovery()
+
+def check_concurrent_phones():
+    from phone_library import identity
+    from types import SimpleNamespace
+    first,second=Companion(),Companion()
+    app=app_for(first)
+    app.listener=None
+    app.phones=(first,second)
+    app.typist.phone_key=MagicMock(return_value=True)
+    for phone in app.phones:
+        app._configure_phone(phone)
+    a,b=SocketPeer(),SocketPeer(np.arange(1000,2000,dtype=np.int16).tobytes(),lab=True)
+    try:
+        first.connect('phone',lambda:a,share_history=True)
+        second.connect('lab',lambda:b,lab=True)
+        eventually(lambda:a.messages and b.messages)
+        assert all(p.messages[0]['enter'] for p in (a,b))
+        item=dict(t=1,text='Same transcript',draft=dict(prompts=['Lab only']))
+        history=SimpleNamespace(items=[item],prune=lambda:None)
+        for peer,key in [(a,'phone'),(b,'lab')]:
+            peer.writer.command('library',action='detail',request=key,id=identity(item))
+        eventually(lambda:all(not p.library.empty() for p in app.phones))
+        app._serve_phone_history(history,lambda _:None)
+        for peer,key,expected in [(a,'phone',[]),(b,'lab',['Lab only'])]:
+            eventually(lambda:len(peer.messages)>=2)
+            assert peer.messages[1]['request']==key and peer.messages[1]['prompts']==expected
+
+        def paste(text):
+            assert text==item['text']
+            b.writer.command('request_enter')
+            eventually(lambda:any(m['op']=='enter_result' for m in b.messages))
+            assert not next(m['ok'] for m in b.messages if m['op']=='enter_result')
+            return True
+        app.typist.phone_key.side_effect=paste
+        a.writer.command('library',action='paste',request='paste',id=identity(item))
+        eventually(lambda:not first.library.empty())
+        app._serve_phone_history(history,lambda _:None)
+        app.typist.phone_key.assert_called_once_with(item['text'])
+        app.typist.phone_key.reset_mock(side_effect=True)
+        b.writer.command('request_start')
+        eventually(lambda:app.state=='persistent' and app.recorder.total==500)
+        assert app.phone is second and app.recording and not a.sessions
+        take=second.session
+        a.writer.command('request_stop')
+        a.writer.command('request_start')
+        a.writer.command('request_enter')
+        eventually(lambda:any(m['op']=='enter_result' and not m['ok'] for m in a.messages))
+        eventually(lambda:any(m.get('state')=='error' for m in a.messages))
+        assert app.phone is second and app.recording and second.session==take
+        assert not app.typist.phone_key.called
+        b.writer.command('request_stop')
+        eventually(lambda:app.state=='idle' and not app.pending)
+        assert np.array_equal(app.audio_seen[-1],np.arange(1000,2000,dtype=np.float32)/32768)
+
+        a.writer.command('request_start')
+        eventually(lambda:app.state=='persistent' and app.recorder.total==500)
+        assert app.phone is first
+        first.on_request('request_stop',first.generation,uuid.uuid4())
+        second.on_request('request_stop',second.generation,take)
+        b.close()
+        eventually(lambda:not second.connected)
+        second.on_lost()
+        assert app.recording and app.phone is first
+        a.writer.command('request_stop')
+        eventually(lambda:app.state=='idle' and not app.pending)
+        assert len(app.audio_seen)==2
+        assert np.array_equal(app.audio_seen[-1],np.arange(1000,dtype=np.float32)/32768)
+        assert not a.errors and not b.errors,(a.errors,b.errors)
+        app.quit()
+        assert not first.connected and not second.connected
+    finally:
+        first.close(); second.close(); a.close(); b.close()
+    print('Concurrent Mic and Lab socket peers kept control, audio and history isolated')
+
+check_concurrent_phones()
 
 # Exercise the Windows shortcut path without touching the operator's desktop.
 typist=murmur.Typist.__new__(murmur.Typist)

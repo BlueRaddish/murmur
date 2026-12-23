@@ -77,7 +77,7 @@ def fail(address,stream,**kwargs):
 original=app.phone.connect
 app.phone.connect=fail
 click(address)
-wait(lambda: 'Test phone offline' in app.phone.status and address in pane.actions)
+wait(lambda: 'Test phone offline' in panel.error and address in pane.actions)
 assert calls==[(address,True,False)] and not pane.share and not saves
 click('more')
 capture('-options')
@@ -109,12 +109,13 @@ assert cfg['phone_enabled'] and isinstance(app.recorder,murmur.PhoneRecorder) an
 # hidden must recover without sharing history or interrupting pending speech.
 assert not panel.auto_enabled
 phone_window.paired_devices=lambda: [device]
-win.ctl['phone_reconnect'].event_generate('<Button-1>')
-wait(lambda: panel.auto_enabled and panel.retry_job is not None)
-assert saves[-1]['phone_reconnect']==address
+first=panel.links[address]
+win.ctl[('auto',address)].event_generate('<Button-1>')
+wait(lambda: panel.auto_enabled and panel.job is not None)
+assert saves[-1]['phone_reconnect_devices']==[address]
 cfg_file=Path(isolated.name)/'saved.json'
 murmur.save_config(cfg_file,cfg)
-assert murmur.load_config(cfg_file)['phone_reconnect']==address
+assert murmur.load_config(cfg_file)['phone_reconnect_devices']==[address]
 time.sleep(.1); root.update()
 capture('-auto')
 app.phone.share_history=True
@@ -126,32 +127,32 @@ capture('-retry')
 win.hide()
 panel.schedule_retry(0)
 root.update()
-assert not panel.connecting and panel.retry_job and len(calls)==3
+assert not panel.connecting and first.retry_job and len(calls)==3
 app.pending=0
 phone_window.paired_devices=lambda: [dict(device,address='00:00:00:00:00:01')]
 panel.schedule_retry(0)
-wait(lambda: panel.retry_delay==10 and not panel.connecting)
-assert len(calls)==3 and panel.retry_job and 'paired' in panel.error
+wait(lambda: first.retry_delay==10 and not panel.connecting)
+assert len(calls)==3 and first.retry_job and 'paired' in first.error
 phone_window.paired_devices=lambda: [device]
 app.phone.connect=fail
 panel.schedule_retry(0)
-wait(lambda: panel.retry_delay==20 and not panel.connecting)
-assert len(calls)==4 and panel.retry_job
+wait(lambda: first.retry_delay==20 and not panel.connecting)
+assert len(calls)==4 and first.retry_job
 app.phone.connect=succeed
 panel.schedule_retry(0)
 wait(lambda: app.phone.connected and not panel.connecting)
 assert calls[-1]==(address,False,False) and len(calls)==5
-assert panel.retry_delay==5 and not app.phone.share_history and len(saves)==2
+assert first.retry_delay==5 and not app.phone.share_history and len(saves)==2
 assert not win.win.winfo_ismapped()
 win.show()
 wait(lambda: 'Use PC microphone' in pane.actions)
 app.phone.connect=original
-app.pending=1; panel.use_pc(); panel.tick()
-assert cfg['phone_enabled'] and 'Finish' in app.phone.status, 'Blocked action feedback disappeared on next tick'
-app.pending=0; panel.use_pc(); panel.tick()
+app.pending=1; panel.use_pc(); root.update()
+assert cfg['phone_enabled'] and 'Finish' in panel.error, 'Blocked action feedback disappeared on next tick'
+app.pending=0; panel.use_pc()
 assert not cfg['phone_enabled'] and type(app.recorder) is murmur.Recorder
 assert not app.phone.connected and len(saves)==3
-assert not panel.auto_enabled and panel.retry_job is None and not cfg['phone_reconnect']
+assert not panel.auto_enabled and not panel.links and not cfg['phone_reconnect']
 # A cancelled lookup cannot start the socket after the user has switched off.
 started=threading.Event()
 finish=threading.Event()
@@ -160,13 +161,14 @@ def slow_lookup():
     assert finish.wait(5)
     return [device]
 phone_window.paired_devices=slow_lookup
-cfg.update(phone_enabled=True,phone_reconnect=address)
+cfg.update(phone_enabled=True,phone_reconnect_devices=[address])
+panel.targets.add(address)
 panel.schedule_retry(0)
-wait(lambda: started.is_set() and 'Stop retrying' in pane.actions)
-click('Stop retrying')
+wait(lambda: started.is_set() and ('cancel',address) in pane.actions)
+click(('cancel',address))
 finish.set()
 wait(lambda: not panel.connecting and address in pane.actions)
-assert not panel.auto_enabled and panel.retry_job is None and not app.phone.connected
+assert not panel.auto_enabled and not panel.links and not app.phone.connected
 panel.use_pc()
 phone_window.paired_devices=lambda: [device]
 app._capture_starting=True
@@ -175,6 +177,7 @@ app._capture_starting=False
 
 # A real concurrent capture-control owner must prevent a source switch without
 # blocking Tk; a state check alone has a check/use race here.
+early=panel.link_for(address)
 app.phone.connected=True; app.recorder=murmur.PhoneRecorder(app.phone); cfg['phone_enabled']=True
 held=threading.Event(); release=threading.Event()
 def hold_control():
@@ -188,9 +191,11 @@ release.set(); owner.join(1); assert not owner.is_alive()
 # A reconnect result must keep the same live phone recorder, not disconnect the
 # first phone-button take merely because it started before the next UI tick.
 active_recorder=app.recorder; app.recording=True
-panel.result=(True,'AA:BB:CC:DD:EE:FF'); panel.tick()
+early.connecting=True; early.result=(True,'')
+panel.watch()
+wait(lambda: early.live)
 assert app.phone.connected and app.recorder is active_recorder and cfg['phone_enabled']
-app.recording=False; panel.use_pc(); panel.tick()
+app.recording=False; panel.use_pc()
 
 win.hide()
 root.update()
@@ -214,9 +219,10 @@ click('Create one-time QR code')
 wait(lambda: pane.qr_image is not None)
 assert panel.connecting and not cfg['phone_enabled']
 assert pane.qr.winfo_width()>=pane.qr_image.width()
+browser=pane.request.browser
 click('Cancel')
 wait(lambda: not panel.connecting and pane.qr_image is None)
-assert panel.browser.closed.is_set() and not cfg['phone_enabled']
+assert browser.closed.is_set() and not cfg['phone_enabled']
 win._escape()
 root.update()
 assert pane.page=='devices'
@@ -225,8 +231,9 @@ click('Set up Wi-Fi')
 win.ctl['share_history'].event_generate('<Button-1>')
 click('Create one-time QR code')
 wait(lambda: pane.qr_image is not None)
+browser=pane.request.browser
 win.go('history')
-assert panel.browser.closed.is_set() and not pane.share
+assert browser.closed.is_set() and not pane.share
 win.go('devices')
 cfg['theme']='dark'
 win._rebuild()
@@ -234,6 +241,61 @@ pane=win.connections
 wait(lambda: address in pane.actions and not pane.scanning)
 assert pane.session is panel and not pane.share
 capture('-dark')
+# Connect two Mic phones via their actual rows, keeping one link private.
+from unittest.mock import patch
+other='11:22:33:44:55:66'
+devices=[device,dict(device,address=other,name='Pixel 8')]
+phone_window.companion_devices=lambda inquiry=False: devices
+phone_window.paired_devices=lambda: devices
+pane.scan()
+wait(lambda: other in pane.actions and not pane.scanning)
+def connect_phone(self, address, stream=None, **kwargs):
+    assert not kwargs['lab'] and not kwargs['cancelled']()
+    self.connected=True
+    self.share_history=kwargs['share_history']
+    self._status('Phone connected')
+del app.phone.connect  # remove the earlier single-phone override
+with patch.object(Companion, 'connect', connect_phone):
+    click(address)
+    wait(lambda: ('disconnect',address) in pane.actions)
+    one=panel.links[address]
+    assert not one.phone.share_history and other in pane.actions
+    win.ctl['share_history'].event_generate('<Button-1>')
+    click(other)
+    wait(lambda: ('disconnect',other) in pane.actions)
+    two=panel.links[other]
+    assert one.live and two.live and app.phones==(one.phone,two.phone)
+    assert two.phone.share_history and not one.phone.share_history
+    for target in (address, other):
+        win.ctl['auto',target].event_generate('<Button-1>')
+        wait(lambda: target in panel.targets)
+    assert sorted(cfg['phone_reconnect_devices'])==sorted([address,other])
+    time.sleep(.25); root.update()
+    capture('-two')
+    click(('select',other))
+    wait(lambda: app.phone is two.phone and ('select',address) in pane.actions)
+    # Losing the desktop microphone falls back to the remaining link.
+    two.phone.close()
+    wait(lambda: app.phone is one.phone and two.retry_job is not None)
+    panel.schedule_retry(0)
+    wait(lambda: two.live and len(app.phones)==2)
+    assert not two.phone.share_history and app.phone is one.phone
+    # A restart tries both saved devices with separate fresh handshakes.
+    panel.shutdown()
+    app.phone_session=panel=phone_window.PhoneSession(root,app,cfg,lambda c:saves.append(dict(c)))
+    pane.session=panel
+    panel.schedule_retry(0)
+    wait(lambda: len(app.phones)==2 and ('disconnect',other) in pane.actions
+         and ('disconnect',address) in pane.actions and not panel.connecting)
+    assert not any(p.share_history for p in app.phones)
+    pane.render()
+    root.update()
+    click(('disconnect',other))
+    wait(lambda: len(app.phones)==1 and other in pane.actions)
+    assert panel.targets=={address} and app.phone is panel.links[address].phone
+    click('Use PC microphone')
+    wait(lambda: not panel.links and not app.phones)
+    assert not panel.targets and not cfg['phone_enabled']
 phone_window.companion_devices=lambda inquiry=False: []
 pane.scan()
 wait(lambda: not pane.scanning)
