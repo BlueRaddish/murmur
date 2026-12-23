@@ -30,6 +30,23 @@ Leaving the pane revokes an unused QR link and clears pending sharing consent.
 A connected phone stays connected until you disconnect or quit Murmur. A lost link cancels the active take and releases
 the capture lease. Already committed streaming text cannot be retracted.
 
+### Reconnect a paired phone
+
+Choose **Devices** (Ctrl+5) and turn on **Auto-reconnect** under the
+connected Murmur Mic phone. This opt-in applies only to that paired phone.
+It works with the desktop window closed and after restarting Murmur. Keep
+Murmur Mic listening on the phone. If its service stopped, open the phone
+app and tap Connect. No new take starts automatically.
+
+When the link drops, a check runs within two seconds. Failures space retries
+out from five seconds to one minute. Click **Reconnect** beside the last
+phone to try immediately. Switch off Auto-reconnect between attempts or
+choose **Stop retrying** during a retry. Switching to the PC microphone,
+another phone, Lab or Wi-Fi ends the preference. Pairing stays under Windows
+control. Auto-reconnect never grants history access. To share again, select
+Share transcription history and click Reconnect on the disconnected phone,
+or choose Use PC microphone first if already connected.
+
 The phone uses a user-started foreground service with a persistent notification.
 Its built-in microphone stays off while waiting. A screen-off connection can
 continue after the user enables the service while the activity is visible.
@@ -71,7 +88,7 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Manual Enter and History
 
-Windows 1.6.0 supports these controls in Mic, Lab and the browser. Focus the
+Windows 1.7.0 supports these controls in Mic, Lab and the browser. Focus the
 intended PC field before using them. The circular return arrow presses **Enter**
 once between takes. As recording starts, the arrow fades and its circle
 slides into **Stop & transcribe**. The entire row stops recording immediately,
@@ -211,6 +228,9 @@ local capture, QR cancellation, and narrowing and reopening the pane. The
 window harness uses simulated phones and a real loopback QR listener.
 Use `python tests/test_ui_rules.py` and `python tests/test_window.py` for the
 shared control outlines, key bindings and settings layout.
+The Devices test also checks a cancelled lookup, a removed pairing and
+backoff. Run `python tests/test_phone_input.py` to check startup and loss
+recovery against two local socket peers using the real protocol and timer.
 
 Check the Android meter with JDK 17 from the `android` folder. This exercises
 attack, a stationary tone, a pitch change, silence and unchanged PCM.

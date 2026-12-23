@@ -31,6 +31,10 @@ opens this same view. Find browser Wi-Fi, Lab and pairing under **More options**
 Record from the phone or use the existing Ctrl+Win gestures. **Use PC microphone**
 in the setup panel restores local capture.
 
+While connected, enable **Auto-reconnect** to use this paired phone after
+a Bluetooth interruption or desktop restart. **Reconnect** retries immediately
+from the device list. Automatic links keep transcript history private.
+
 Tap the return arrow to send Enter to the focused PC app between takes.
 During recording, **Stop & transcribe** fills the entire control row.
 Enable **Share transcription history** before connecting
