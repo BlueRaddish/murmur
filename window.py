@@ -2619,9 +2619,16 @@ class AppWindow:
         p = self.pal
         g = self._group(parent, "Listening")
         r = _Row(self, g, "Continuous input",
-                 "Double-tap Ctrl+Win to keep listening. A 1.5-second pause pastes text into the active app. "
-                 "Enter stays manual.")
+                 "Double-tap Ctrl+Win to keep listening. Pause 1.5 seconds to paste in the active app.")
         self._toggle(r.right, self.cfg.get("continuous_input", False), key="continuous_input")
+        self.r_voice = _Row(self, g, "Voice Enter",
+                            "In continuous input on PC or phone, say this phrase on its own to press Enter. "
+                            "This may send a message.")
+        self._toggle(self.r_voice.right, self.cfg.get("voice_enter_enabled", False),
+                     key="voice_enter_enabled", on_change=self._set_voice_enter, persist=False)
+        self.e_voice = self._entry(self.r_voice.right, self.cfg.get("voice_enter_phrase", "green radish"),
+                                   16, self.F["body"], self._set_voice_enter, w=W_COMBO - 40 - SP[1])
+        self.e_voice.master.pack(side="right", padx=(0, self.px(SP[1])))
         r = _Row(self, g, "Trigger key", "A headset button, media key or F13; double-tap records, triple-tap opens the app or toggles enabled voice, a tap stays the key's own")
         # three widgets in one right-aligned group: packed straight into r.right they hugged the
         # LEFT edge of the control column and broke the one right edge every other row shares
@@ -3023,18 +3030,22 @@ class AppWindow:
             if i + 1 < len(steps):
                 self.jobs[("toggle", key)] = self.win.after(33, lambda: slide(steps, i + 1))
 
-        def toggle(*_):
-            on[0] = not on[0]
-            if persist:
-                self.cfg[key] = on[0]
+        def set_checked(checked):
+            on[0] = bool(checked)
             self._cancel(("toggle", key))
             steps = (0.0, 0.5, 1.0) if on[0] else (1.0, 0.5, 0.0)
             slide(steps if self.motion else steps[-1:])
+
+        def toggle(*_):
+            set_checked(not on[0])
             if persist:
+                self.cfg[key] = on[0]
                 self.save()
             if on_change:
                 on_change()
 
+        l.checked = lambda: on[0]
+        l.set_checked = set_checked
         self.ctl[key] = l
         l.bind("<Enter>", lambda e: paint(True))
         l.bind("<Leave>", lambda e: paint(False))
@@ -3083,6 +3094,28 @@ class AppWindow:
     def _set_model(self) -> None:
         self.cfg["model"] = self.v_model.get().strip() or self.cfg.get("model")
         self.save()
+
+    def _set_voice_enter(self) -> None:
+        # The switch may be clicked while the entry still has focus. Commit both together.
+        switch = self.ctl["voice_enter_enabled"]
+        phrase = " ".join(self.e_voice.value().split())
+        valid = len(phrase) <= 80 and any(c.isalnum() for c in phrase)
+        if self.e_voice.err[0] != (not valid):
+            self.r_voice.error("" if valid else "Use up to 80 characters, including a letter or number.")
+            self.e_voice.paint(not valid)
+        if not valid:
+            if switch.checked():
+                switch.set_checked(False)
+            # Keep the last usable phrase but never leave it armed after an invalid edit.
+            phrase = self.cfg.get("voice_enter_phrase", "green radish")
+        elif self.e_voice.value() != phrase:
+            self.e_voice.delete(0, "end")
+            self.e_voice.insert(0, phrase)
+        if (self.cfg.get("voice_enter_enabled", False) != switch.checked()
+                or self.cfg.get("voice_enter_phrase", "green radish") != phrase):
+            self.cfg["voice_enter_enabled"] = switch.checked()
+            self.cfg["voice_enter_phrase"] = phrase
+            self.save()
 
     def _set_lang(self) -> None:
         v = self.e_lang.value().strip()
