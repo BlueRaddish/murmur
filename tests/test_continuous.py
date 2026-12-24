@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import murmur
-from continuous_input import Passages
+from continuous_input import Passages, enter_phrase
 import numpy as np
 
 RATE = murmur.SAMPLE_RATE
@@ -41,9 +41,10 @@ class Output:
         return True
 
 
-def fixture():
+def fixture(**settings):
     app = murmur.Murmur.__new__(murmur.Murmur)
     app.cfg = dict(murmur.DEFAULTS, phone_enabled=True, streaming=False)
+    app.cfg.update(settings)
     app.recorder = murmur.Recorder()
     app.phone = type('Client', (), dict(connected=True))()
     app.typist = Output()
@@ -52,7 +53,7 @@ def fixture():
     app.recording = app.persistent = True
     app.pending = app.voice_epoch = 0
     app.take = murmur.Take()
-    app.take.flow = Passages(RATE)
+    app.take.flow = Passages(RATE, enter_phrase(app.cfg))
     app._preparing = app.chord_arming = app.plugins = None
     app.history = []
     app.on_text = app.history.append
@@ -72,6 +73,64 @@ def drain(app):
 
 
 with patch('continuous_input.voice_spans', spans):
+    def utter(app, text, silence=2):
+        app.transcribe = lambda audio, prev: text
+        feed(app,1,.8)
+        feed(app,0,silence)
+        drain(app)
+
+    assert not murmur.DEFAULTS['voice_enter_enabled']
+    for phrase in (None, 2, "", "   ", "?!", "x"*81):
+        assert not enter_phrase(dict(voice_enter_enabled=True, voice_enter_phrase=phrase))
+    app = fixture()
+    utter(app, "green radish")
+    assert app.history == app.typist.sent == ["green radish"]
+
+    app = fixture(voice_enter_enabled=True)
+    for words in ("add a green radish to the list", "Green, RADISH!", "Continue",
+                  "green radish. Green radish.", "green radishes", "green radish please"):
+        utter(app, words)
+    assert app.typist.sent == ["add a green radish to the list", "<Enter>", "Continue",
+                               "<Enter>", "green radishes", " green radish please"]
+    assert app.recording and app.history == ["add a green radish to the list", "Continue",
+                                             "green radishes", "green radish please"]
+    app = fixture(voice_enter_enabled=True, voice_enter_phrase="  Done  ")
+    utter(app, "green radish")
+    utter(app, "done.")
+    assert app.typist.sent == ["green radish", "<Enter>"]
+    print("Voice Enter opt-in, custom phrase, punctuation, repetition, history and spacing passed")
+
+    for failure in ("focus", "blocked", "expired", "disabled", "missed", "different", "stop"):
+        app = fixture(voice_enter_enabled=True)
+        if failure in ("missed", "different"):
+            app.typist.allowed = failure != "missed"
+            utter(app, "previous")
+            app.typist.allowed = True
+            app.typist.window += 1
+        feed(app,1,.8)
+        drain(app)
+        if failure == "focus":
+            app.typist.window += 1
+        elif failure == "blocked":
+            app.typist.allowed = False
+        elif failure == "disabled":
+            app.cfg["voice_enter_enabled"] = False
+        if failure == "stop":
+            app._paste_passage(app.take, "green radish", final=True)
+        else:
+            app.transcribe = lambda audio, prev: "green radish"
+            feed(app,0,19 if failure == "expired" else 2)
+            drain(app)
+        assert "<Enter>" not in app.typist.sent and "green radish" not in app.history, failure
+
+    app = fixture(voice_enter_enabled=True)
+    feed(app,1,.8)
+    result = app._phone_enter()
+    app.transcribe = lambda audio, prev: "green radish"
+    drain(app)
+    assert result.result(.1) and app.typist.sent == ["<Enter>"] and not app.history
+    print("Voice Enter suppression and simultaneous manual key passed")
+
     app = fixture()
     feed(app,1,.6)
     feed(app,0,.7)

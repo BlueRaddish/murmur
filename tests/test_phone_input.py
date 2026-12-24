@@ -404,7 +404,20 @@ if '--speech' in sys.argv:
         eventually(lambda: not app.recording and not app.pending,45)
         assert len(history)==3 and len(events)==4 and events[3]==history[2],events
         assert 'rebase' in history[2].lower() and not peer.errors,events
-        result['continuous_pause_enter_and_stop']=events
+        result['continuous_pause_enter_and_stop']=events[:]
+
+        # Reuse the first locally decoded passage as a custom command. This
+        # exercises the same PCM and decoder without relying on punctuation.
+        app.cfg.update(voice_enter_enabled=True, voice_enter_phrase=history[0])
+        peer.writer.command('request_start',continuous=True)
+        eventually(lambda: app.state=='persistent')
+        transmit(wire_pcm + bytes(32000*2))
+        eventually(lambda: len(events)>4,45)
+        assert app.recording and events[4:]==['<Enter>'] and len(history)==3,events
+        peer.writer.command('request_stop')
+        eventually(lambda: not app.recording and not app.pending,45)
+        assert events[4:]==['<Enter>'] and len(history)==3 and not peer.errors,events
+        result['continuous_spoken_enter']=True
     finally: app.quit(); peer.close()
 
 print(json.dumps(result))
