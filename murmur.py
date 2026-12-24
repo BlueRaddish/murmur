@@ -48,6 +48,7 @@ import os
 import sys
 import threading
 import zlib
+from continuous_input import Enter, Passages
 from pathlib import Path
 
 # CTranslate2 ships Intel OpenMP, whose worker threads spin for 200 ms after every parallel
@@ -107,7 +108,7 @@ CTRL_KEYS = {Key.ctrl, Key.ctrl_l, Key.ctrl_r}
 CMD_KEYS = {Key.cmd, Key.cmd_l, Key.cmd_r}
 
 DEFAULTS = {"model": "base.en", "device": "cpu", "language": None, "mic": None, "trigger_vk": None,
-            "beam_size": 5, "streaming": True, "retention_days": 7, "color": "#e63c3c",
+            "beam_size": 5, "streaming": True, "continuous_input": False, "retention_days": 7, "color": "#e63c3c",
             "color_busy": "#ffaa32", "opacity": 0.9, "haze": False, "theme": "system", "wave": "ribbon",
             # Promptify: which engine writes the prompt, its model (blank = the engine's default),
             # the target the prompt is written for, whether one dictation may split into several
@@ -478,6 +479,7 @@ class PhoneRecorder(Recorder):
     def __init__(self, companion):
         super().__init__(None)
         self.companion = companion
+        self.continuous = False
 
     def _start_stream(self):
         with self._lock:
@@ -485,10 +487,10 @@ class PhoneRecorder(Recorder):
             self.total = self.dropped = 0
         self.level = 0.0
         self.recent = np.zeros_like(self.recent)
-        self.companion.begin(self._phone_pcm)
+        self.companion.begin(self._phone_pcm, continuous=self.continuous)
 
     def _phone_pcm(self, data):
-        if self.total + len(data)//2 > SAMPLE_RATE*1800:
+        if (self.total - (self.dropped if self.continuous else 0) + len(data)//2 > SAMPLE_RATE*1800):
             raise ValueError("Phone take exceeded 30 minutes")
         mono = np.frombuffer(data, dtype="<i2").astype(np.float32)/32768.0
         self._cb(mono[:, None])
@@ -540,9 +542,14 @@ class Typist:
         except Exception:
             return False
 
-    def phone_key(self, text=None) -> bool:
-        target = ctypes.windll.user32.GetForegroundWindow()
-        if not target or self.foreground_is_ours() or self.modifiers_down():
+    @staticmethod
+    def target():
+        return ctypes.windll.user32.GetForegroundWindow()
+
+    def phone_key(self, text=None, *, expected=None) -> bool:
+        target = self.target()
+        if (not target or (expected is not None and target != expected)
+                or self.foreground_is_ours() or self.modifiers_down()):
             return False
         if text is None:
             self.kb.tap(Key.enter)
@@ -588,6 +595,7 @@ class Take:
         self.active = True
         self.voice_epoch = 0
         self.delivery = None             # a transcript-only assistant sink is captured per take
+        self.flow = None
         self.parts: list = []
         self.committed = 0
         self.base = 0                     # first sample the audio handed to handle() carries
@@ -700,7 +708,7 @@ class Murmur:
         self.chord_gen = getattr(self, "chord_gen", 0) + 1
         self.chord_stop_take = None
 
-    def start(self, persistent: bool, delivery=None, delivery_factory=None) -> None:
+    def start(self, persistent: bool, delivery=None, delivery_factory=None, *, continuous=None) -> None:
         with self.ctl:
             self._cancel_chord_arm_locked(restore=False)
             plugins = getattr(self, "plugins", None)
@@ -732,7 +740,7 @@ class Murmur:
                     self._cancel_preparing_locked()
                     log(f"command preparation error: {e}")
                 return
-            self._record_locked(persistent, delivery or (plugins.send_command if local_input else None))
+            self._record_locked(persistent, delivery or (plugins.send_command if local_input else None), continuous)
 
     def _prepared_start(self, request, delivery, error=None) -> None:
         with self.ctl:
@@ -754,10 +762,15 @@ class Murmur:
             self.persistent = False
             self._set("busy" if self.pending else "idle")
 
-    def _record_locked(self, persistent, delivery) -> None:
+    def _record_locked(self, persistent, delivery, continuous=None) -> None:
         if getattr(self, "_remote_finishing", False):
             log("phone: waiting for the previous recording to finish")
             return
+        if continuous is None:
+            continuous = self.cfg.get("continuous_input", False)
+        continuous = persistent and delivery is None and continuous is True
+        if isinstance(self.recorder, PhoneRecorder):
+            self.recorder.continuous = continuous
         self._capture_starting = True
         try:
             self.recorder.start()
@@ -777,7 +790,9 @@ class Murmur:
         self.take.voice_epoch = getattr(self, "voice_epoch", 0)
         self.take.delivery = delivery
         try:
-            if not self.cfg.get("streaming", True):
+            if continuous:
+                self.take.flow = Passages(SAMPLE_RATE)
+            elif not self.cfg.get("streaming", True):
                 raise RuntimeError("streaming off")   # whole take at release, like v0.5
             threading.Thread(target=self._stream_loop, args=(self.take,), daemon=True).start()
         except RuntimeError:
@@ -799,6 +814,8 @@ class Murmur:
             if not self.recording:
                 return
             self._cancel_chord_stop_locked()
+            if self.take.flow:
+                self.take.flow.cancel_enter()
             if getattr(self.recorder, "async_stop", False):
                 self._detach_remote_locked(discard=False)
                 return
@@ -851,6 +868,8 @@ class Murmur:
     def _discard_locked(self) -> None:
         """Caller owns ctl; shared by gesture cancellation and plugin mic handoff."""
         self._cancel_chord_stop_locked()
+        if self.take.flow:
+            self.take.flow.cancel_enter()
         if getattr(self.recorder, "async_stop", False):
             self._detach_remote_locked(discard=True)
             return
@@ -897,7 +916,7 @@ class Murmur:
         """Bind callbacks to the initiating link, never whichever phone is selected later."""
         phone.set_palette(*phone_palette(self.cfg))
         phone.on_enter = lambda: self._phone_enter(phone)
-        phone.on_request = lambda action, gen, token: self._phone_action(action, phone, gen, token)
+        phone.on_request = lambda action, gen, token, live=False: self._phone_action(action, phone, gen, token, live)
         phone.on_lost = lambda: self._phone_lost(phone)
         phone.on_ready = lambda token: self._phone_ready(token, phone)
 
@@ -923,11 +942,19 @@ class Murmur:
                     or self._preparing or self.chord_arming
                     or self.state not in ("idle", "persistent", "recording")):
                 return False
+            if self.recording and self.take.flow:
+                flow = self.take.flow
+                target = self.typist.target()
+                if (flow.enter or not target or self.typist.modifiers_down()
+                        or self.typist.foreground_is_ours() or self.take.done.is_set()):
+                    return False
+                flow.enter = Enter(self.recorder.total, target)
+                return flow.enter.result
             return self.typist.phone_key()
         finally:
             self.ctl.release()
 
-    def _phone_action(self, action, source=None, generation=None, token=None):
+    def _phone_action(self, action, source=None, generation=None, token=None, continuous=False):
         phone = source or self.phone
         with self.ctl:
             if generation is not None and generation != phone.generation:
@@ -950,7 +977,7 @@ class Murmur:
                         phone.notify("state", state="error", message="Finish the current take first.")
                     return
                 self._select_phone(phone)
-                self.start(persistent=True)
+                self.start(persistent=True, continuous=continuous)
 
     def _phone_lost(self, source=None):
         with self.ctl:
@@ -1279,6 +1306,94 @@ class Murmur:
     STREAM_GROW = 3.0    # after a pass that could commit nothing, this much new audio before retrying
     STREAM_KEEP = 1.5    # kept back after a window with no result: a word Whisper refused may be starting
 
+    def _paste_passage(self, take, text, final=False):
+        """Deliver once, even when Stop overlaps an in-flight pass. Caller holds ctl."""
+        flow = take.flow
+        target = flow.target if flow.target is not None else self.typist.target()
+        prefix = " " if target and target == flow.last_target else ""
+        try:
+            pasted = bool(target and self.typist.phone_key(prefix + text, expected=target))
+        except Exception as exc:
+            log(f"  continuous paste failed: {exc}")
+            pasted = False
+        flow.last_target = target if pasted else None
+        flow.missed = not pasted
+        if not pasted:
+            flow.cancel_enter()
+            log("  continuous: paste skipped, check focus or modifiers")
+        try:
+            if hasattr(self, "on_passage"):
+                self.on_passage(text, final)
+            else:
+                self.on_text(text)
+        except Exception as exc:
+            log(f"  history: {exc}")
+
+    def _continuous_loop(self, take):
+        try:
+            while take.active:
+                if self.pending or not self._continuous_pass(take):
+                    time.sleep(.10)
+        except Exception as exc:
+            # Leave uncommitted audio for normal Stop. Never acknowledge a
+            # queued key if its preceding text could not be transcribed.
+            log(f"  continuous input interrupted: {exc}")
+        finally:
+            with self.ctl:
+                take.flow.cancel_enter()
+                take.done.set()
+
+    def _continuous_pass(self, take):
+        flow = take.flow
+        with self.ctl:
+            if not take.active or self.take is not take:
+                return False
+            recorder = self.recorder
+            request = flow.enter
+            limit = request.sample if request else recorder.total
+        target = self.typist.target()
+        cut = flow.scan(recorder, take.committed, limit, flush=request is not None)
+        if flow.voice_end is not None and flow.target is None:
+            flow.target = target
+        if cut is None:
+            # For uninterrupted speech, keep using Whisper's own boundaries
+            # for background work. Hold the text until a pause or explicit key.
+            if flow.scanned - take.committed >= SAMPLE_RATE * self.STREAM_MAX:
+                return bool(self._stream_pass(take, limit=flow.scanned))
+            return limit - flow.scanned >= SAMPLE_RATE // 5
+
+        end, voiced = cut
+        text = ""
+        if voiced or take.parts:
+            audio = recorder.snapshot(take.committed)[:end - take.committed]
+            with self.lock:
+                if not take.active:
+                    return False
+                tail = self.transcribe(audio, " ".join(take.parts))
+                text = clean(" ".join(take.parts + [tail]))
+        with self.ctl:
+            if not take.active or self.take is not take or take.voice_epoch != self.voice_epoch:
+                return False
+            if isinstance(recorder, PhoneRecorder) and not recorder.companion.connected:
+                return False
+            if text:
+                self._paste_passage(take, text)
+            elif voiced:
+                flow.missed = True
+            take.parts.clear()
+            take.committed = end
+            take.stalled = 0
+            flow.consumed(end)
+            recorder.release(end)
+            if request and end == request.sample and flow.enter is request:
+                flow.enter = None
+                ok = (not flow.missed and time.monotonic() < request.expires
+                      and self.typist.phone_key(expected=request.target))
+                if ok:
+                    flow.last_target = None
+                request.result.set_result(bool(ok))
+        return True
+
     def _stream_loop(self, take: "Take") -> None:
         """Runs while a take is recording: passes go back-to-back as soon as STREAM_MIN seconds
         are uncommitted, so at release only the window in flight plus a short tail remain.
@@ -1289,6 +1404,9 @@ class Murmur:
         produce. Cutting at the speaker's silences instead (tried as "phrase pieces", v0.6
         pre-release) turned a real dictation into "Go ahead and... Setup. Obsession."
         A model slower than realtime just gets bigger windows; it is never switched off."""
+        if take.flow:
+            self._continuous_loop(take)
+            return
         while take.active:
             try:
                 t0 = time.monotonic()
@@ -1302,7 +1420,7 @@ class Murmur:
             time.sleep(0.15)
         take.done.set()
 
-    def _stream_pass(self, take: "Take") -> int:
+    def _stream_pass(self, take: "Take", limit=None) -> int:
         """Transcribe the next window of uncommitted audio (STREAM_MIN..STREAM_CAP seconds, up to
         STREAM_MAX once a window has come back as a single segment).
         Every segment but the last is committed and the pointer moves to where that last segment
@@ -1314,11 +1432,11 @@ class Murmur:
         committed whole, which is what faster-whisper would do with it at release anyway.
         Background passes yield to a released take's own transcription (self.pending).
         Returns the samples transcribed, 0 if there was nothing to do."""
-        n = self.recorder.total - take.committed
+        n = (self.recorder.total if limit is None else limit) - take.committed
         if self.pending or n < SAMPLE_RATE * self.STREAM_MIN or n < take.stalled + SAMPLE_RATE * self.STREAM_GROW:
             return 0
         cap = self.STREAM_MAX if take.stalled else self.STREAM_CAP
-        audio = self.recorder.snapshot(take.committed)[: int(SAMPLE_RATE * cap)]
+        audio = self.recorder.snapshot(take.committed)[:min(n, int(SAMPLE_RATE * cap))]
         n = len(audio)
         with self.lock:
             if not take.active:
@@ -1341,7 +1459,7 @@ class Murmur:
             # the junk every pass): nothing safe to commit, wait for more audio
             take.stalled = n
         with self.ctl:
-            if take.voice_epoch == getattr(self, "voice_epoch", 0):
+            if take.active and take.voice_epoch == getattr(self, "voice_epoch", 0):
                 self.recorder.release(take.committed)   # never trim a new dictation after voice handoff
         return n
 
@@ -1368,7 +1486,9 @@ class Murmur:
                     if take.voice_epoch != getattr(self, "voice_epoch", 0):
                         return
                     delivery = getattr(take, "delivery", None)
-                    if delivery is not None:
+                    if take.flow:
+                        self._paste_passage(take, text, final=True)
+                    elif delivery is not None:
                         delivery(text)       # assistant input never reaches clipboard or window.receive
                     else:
                         self.typist.type(text)
@@ -1497,9 +1617,9 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
         icon.title = "murmur: " + LABELS[state]
         overlay.post(state)
 
-    def on_text(text: str) -> None:
+    def on_text(text: str, *, live=False, history_only=False) -> None:
         app = holder["app"]
-        if app and cfg.get("phone_enabled"):
+        if not live and app and cfg.get("phone_enabled"):
             app.phone.notify("complete")
         # marshal to the Tk thread: History is not locked. The window gets the take too: when
         # one of its own fields has focus (an answer in the Promptify panel) the text goes in
@@ -1508,7 +1628,8 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
             if cfg["retention_days"] > 0:
                 history.append(text)
                 win.refresh()
-            win.receive(text)
+            if not history_only:
+                win.receive(text)
         root.after(0, land)
 
     def quit_all(icon_=None, item=None) -> None:
@@ -1550,6 +1671,7 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
             return
         holder["app"].on_state = on_state
         holder["app"].on_text = on_text
+        holder["app"].on_passage = lambda text, final: on_text(text, live=not final, history_only=True)
         holder["app"].on_open = open_window
         holder["app"].plugins = plugins
         holder["app"].run()
