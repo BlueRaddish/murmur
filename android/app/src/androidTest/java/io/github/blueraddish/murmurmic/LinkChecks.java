@@ -129,7 +129,7 @@ public class LinkChecks extends Instrumentation {
             Wire fixture=new Wire(new ByteArrayInputStream(new byte[0]),bytes);
             service.wire=fixture;
             String id=UUID.randomUUID().toString();
-            service.startCapture(fixture,id);
+            service.startCapture(fixture,id,false);
             await(()->service.audio!=null && bytes.size()>650 || !MicService.problem.isEmpty(),"Emulated microphone produced no audio frames");
             require(MicService.problem.isEmpty(),MicService.problem);
             service.stopCapture(); service.captureThread.join(3000);

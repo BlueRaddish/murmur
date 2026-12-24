@@ -18,7 +18,8 @@ public class MicService extends Service {
     static volatile MicService instance;
     static volatile String status="Bluetooth link is off";
     static volatile boolean linked=false,recording=false,transcribing=false;
-    static volatile boolean historyShared,canPaste,canEnter;
+    static volatile boolean historyShared,canPaste,canEnter,canContinuous;
+    static volatile boolean continuous; // The active take's mode is confirmed by the PC.
     static volatile boolean enterPending;
     static volatile long enterResult; // elapsed time, negative for a refused tap
     static volatile long completedAt;
@@ -38,6 +39,7 @@ public class MicService extends Service {
     volatile String takeId;
     volatile Thread captureThread;
     String allowedPc;
+    private String enterId;
     private String libraryRequest;
     private JSONObject libraryReply;
 
@@ -99,6 +101,7 @@ public class MicService extends Service {
                     JSONObject response=new JSONObject(new String(hello.data,StandardCharsets.UTF_8));
                     if(!"hello_ack".equals(response.optString("op")) || response.optInt("version")!=1) throw new Exception("Update the Murmur desktop companion");
                     canEnter=response.optBoolean("enter");
+                    canContinuous=canEnter && response.optBoolean("continuous");
                     enterResult=0;
                     enterPending=false;
                     historyShared=response.optBoolean("history",BuildConfig.LAB);
@@ -113,14 +116,9 @@ public class MicService extends Service {
                         String op=message.getString("op");
                         palette=PhonePalette.read(message,palette);
                         if("ping".equals(op)) channel.command("pong");
-                        else if("enter_result".equals(op) && canEnter) {
-                            if(enterPending) {
-                                enterResult=SystemClock.elapsedRealtime()*(message.optBoolean("ok")?1:-1);
-                                enterPending=false;
-                            }
-                        }
+                        else if("enter_result".equals(op) && canEnter) receiveEnter(message);
                         else if(historyShared && "library".equals(op)) receiveLibrary(channel,message);
-                        else if("start".equals(op)) startCapture(channel,message.getString("id"));
+                        else if("start".equals(op)) startCapture(channel,message.getString("id"),canContinuous && message.optBoolean("continuous"));
                         else if("stop".equals(op)) {
                             if(message.optString("id").equals(takeId)) stopCapture();
                         } else if("state".equals(op)) {
@@ -142,7 +140,7 @@ public class MicService extends Service {
                 } catch(Exception error) {
                     if(running) { problem=recording?"Connection lost. Recording cancelled. Reconnect from your PC.":"Link closed. Reconnect from Murmur on your PC."; }
                 } finally {
-                    linked=false; historyShared=canPaste=canEnter=enterPending=false; wire=null; clearLibrary(); stopCapture();
+                    linked=false; historyShared=canPaste=canEnter=canContinuous=enterPending=false; wire=null; clearLibrary(); stopCapture();
                     Thread finishing=captureThread;
                     if(finishing!=null) try { finishing.join(2000); } catch(InterruptedException ignored) { Thread.currentThread().interrupt(); }
                     try { socket.close(); } catch(Exception ignored) {}
@@ -198,15 +196,33 @@ public class MicService extends Service {
     }
     private synchronized void clearLibrary() { libraryRequest=null; libraryReply=null; }
 
+    void receiveEnter(JSONObject message) {
+        synchronized(gate) {
+            if(!enterPending || !java.util.Objects.equals(enterId,message.optString("id",null))) return;
+            enterResult=SystemClock.elapsedRealtime()*(message.optBoolean("ok")?1:-1);
+            enterPending=false;
+        }
+    }
     void requestEnter() {
-        Wire channel=wire;
-        if(channel==null || !running || !linked || !canEnter || enterPending || recording || transcribing) return;
-        enterPending=true;
-        enterResult=0;
+        final Wire channel;
+        final String id;
+        synchronized(gate) {
+            channel=wire;
+            id=recording?takeId:null;
+            if(channel==null || !running || !linked || !canEnter || enterPending || transcribing) return;
+            if(recording && (!continuous || id==null)) return;
+            enterId=id;
+            enterResult=0;
+            enterPending=true;
+        }
         try {
             actions.execute(()->{
                 if(channel!=wire || !linked || !running) return;
-                try { channel.command("request_enter"); }
+                // A live tap belongs to this take, even if Stop overtakes the worker.
+                try {
+                    if(id!=null) channel.command("request_enter","id",id);
+                    else channel.command("request_enter");
+                }
                 catch(Exception e) {
                     if(channel==wire) try { channel.input.close(); } catch(Exception ignored) {}
                 }
@@ -214,28 +230,37 @@ public class MicService extends Service {
         } catch(RejectedExecutionException e) { enterPending=false; }
     }
 
-    public void request(boolean start) {
-        if(!running || actions.isShutdown()) return;
+    public void request(boolean start) { request(start,false); }
+    void request(boolean start,boolean useContinuous) {
+        Wire channel=wire;
+        if(!running || !linked || channel==null || actions.isShutdown()) return;
         try { actions.execute(()->{
-            Wire channel=wire;
-            if(!linked || channel==null) return;
-            try { channel.command(start?"request_start":"request_stop"); }
-            catch(Exception error) { disconnect("Bluetooth interrupted; microphone stopped"); }
+            if(!linked || channel!=wire) return;
+            try {
+                if(start && canContinuous) channel.command("request_start","continuous",useContinuous);
+                else channel.command(start?"request_start":"request_stop");
+            } catch(Exception error) {
+                if(channel==wire) disconnect("Bluetooth interrupted; microphone stopped");
+            }
         }); } catch(RejectedExecutionException ignored) { /* Link was disabled during the tap. */ }
     }
-    void startCapture(Wire channel,String id) throws Exception {
+    void startCapture(Wire channel,String id,boolean useContinuous) throws Exception {
         UUID.fromString(id);
         synchronized(gate) {
             if(captureThread!=null && captureThread.isAlive()) { channel.command("error","id",id,"message","Previous recording is still stopping"); return; }
+            continuous=useContinuous;
             transcribing=false; completedAt=0; takeId=id; problem=""; startedAt=SystemClock.elapsedRealtime(); recording=true;
-            captureThread=new Thread(()->capture(channel,id),"murmur-microphone"); captureThread.start();
+            captureThread=new Thread(()->capture(channel,id,useContinuous),"murmur-microphone"); captureThread.start();
         }
     }
-    void capture(Wire channel,String id) {
+    void capture(Wire channel,String id,boolean useContinuous) {
         AudioRecord recorder=null;
         PowerManager.WakeLock wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MurmurMic:recording");
         try {
+            // Renew only while audio is flowing. A stalled capture still times out.
+            wake.setReferenceCounted(false);
             wake.acquire(31*60*1000L);
+            long renewAt=SystemClock.elapsedRealtime()+30*60*1000L;
             int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
             if(min<=0) throw new Exception("This phone cannot record 16 kHz audio");
             recorder=new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC).setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()).setBufferSizeInBytes(Math.max(min*2,6400)).build();
@@ -258,7 +283,11 @@ public class MicService extends Service {
                 AudioDeviceInfo routed=recorder.getRoutedDevice();
                 if(routed!=null && routed.getType()!=AudioDeviceInfo.TYPE_BUILTIN_MIC) throw new Exception("Microphone route changed; recording stopped");
                 total+=read;
-                if(total>16000L*1800) throw new Exception("30-minute take limit reached");
+                if(!useContinuous && total>16000L*1800) throw new Exception("30-minute take limit reached");
+                if(useContinuous && SystemClock.elapsedRealtime()>=renewAt) {
+                    wake.acquire(31*60*1000L);
+                    renewAt=SystemClock.elapsedRealtime()+30*60*1000L;
+                }
                 ByteBuffer packet=ByteBuffer.allocate(16+read*2).order(ByteOrder.BIG_ENDIAN);
                 packet.putLong(token.getMostSignificantBits()).putLong(token.getLeastSignificantBits());
                 packet.order(ByteOrder.LITTLE_ENDIAN);
@@ -273,7 +302,8 @@ public class MicService extends Service {
             synchronized(gate) {
                 if(recorder!=null) { try { recorder.stop(); } catch(Exception ignored) {} recorder.release(); }
                 if(audio==recorder) audio=null;
-                recording=false; spectrum=null;
+                recording=false; continuous=false; spectrum=null;
+                if(id.equals(enterId)) enterPending=false;
             }
             if(wake.isHeld()) wake.release();
             if(linked) update(transcribing?"Transcribing on PC…":"Connected — phone microphone is off");
