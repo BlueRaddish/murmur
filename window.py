@@ -2618,6 +2618,10 @@ class AppWindow:
     def _listening(self, parent) -> None:
         p = self.pal
         g = self._group(parent, "Listening")
+        r = _Row(self, g, "Continuous input",
+                 "Double-tap Ctrl+Win to keep listening. A 1.5-second pause pastes text into the active app. "
+                 "Enter stays manual.")
+        self._toggle(r.right, self.cfg.get("continuous_input", False), key="continuous_input")
         r = _Row(self, g, "Trigger key", "A headset button, media key or F13; double-tap records, triple-tap opens the app or toggles enabled voice, a tap stays the key's own")
         # three widgets in one right-aligned group: packed straight into r.right they hugged the
         # LEFT edge of the control column and broke the one right edge every other row shares
