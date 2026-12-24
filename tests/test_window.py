@@ -687,7 +687,8 @@ assert upd(lambda: win.r_color.stacked and win.r_color.right.winfo_y() > win.r_c
 assert win.r_color.label.winfo_width() >= win.r_color.label.winfo_reqwidth() and win.r_color.label.winfo_x() == 0
 assert win.r_color.desc.winfo_width() >= win.r_color.desc.winfo_reqwidth() and win.r_color.desc.winfo_width() <= win.r_color.left.winfo_width()
 assert edge(win.r_color.right) == edge(win.r_mic.right) and not win.r_mic.stacked and not win.r_days.stacked
-assert edge(win.ctl["continuous_input"]) == edge(win.r_mic.right)
+assert edge(win.ctl["continuous_input"]) == edge(win.ctl["voice_enter_enabled"]) == edge(win.r_mic.right)
+assert not win.r_voice.stacked and edge(win.e_voice.master) < win.ctl["voice_enter_enabled"].winfo_rootx()
 wide = win._footer(win.views["settings"], [(("Ctrl", "Space"), "a hint that runs on and on")] * 6)
 wide.grid(row=5, column=0, sticky="ew")
 assert upd(lambda: wide.winfo_width() == win.foot_s.winfo_width())
@@ -856,6 +857,40 @@ assert len(saves) == n + 2 and saves[-1]["continuous_input"] is False
 continuous.event_generate("<Return>")
 assert upd(lambda: ("toggle", "continuous_input") not in win.jobs)
 assert len(saves) == n + 3 and cfg["continuous_input"] and not cfg["haze"]
+
+# Voice Enter stays opt-in. Clicking the switch commits an unblurred edit too.
+voice, phrase = win.ctl["voice_enter_enabled"], win.e_voice
+assert not voice.checked() and phrase.value() == "green radish"
+n = len(saves)
+voice.event_generate("<Button-1>")
+assert len(saves) == n + 1 and saves[-1]["voice_enter_enabled"] and saves[-1]["voice_enter_phrase"] == "green radish"
+phrase.focus_force()
+root.update()
+phrase.delete(0, "end")
+phrase.insert(0, "  send   now  ")
+assert len(saves) == n + 1
+phrase.event_generate("<Return>")
+assert len(saves) == n + 2 and saves[-1]["voice_enter_phrase"] == phrase.value() == "send now"
+for invalid in ("  ", "...!?", "a" * 81):
+    phrase.delete(0, "end")
+    phrase.insert(0, invalid)
+    phrase.event_generate("<Return>")
+    assert not cfg["voice_enter_enabled"] and not voice.checked() and phrase.err[0]
+    voice.event_generate("<Button-1>")
+    assert not voice.checked() and not saves[-1]["voice_enter_enabled"]
+    assert len(saves) == n + 3 and cfg["voice_enter_phrase"] == "send now"
+phrase.delete(0, "end")
+phrase.insert(0, "x" * 80)
+voice.event_generate("<Button-1>")
+assert voice.checked() and not phrase.err[0] and saves[-1]["voice_enter_phrase"] == "x" * 80
+assert len(saves) == n + 4 and cfg["voice_enter_enabled"]
+phrase.delete(0, "end")
+phrase.insert(0, "green radish")
+voice.focus_force()
+assert upd(lambda: cfg["voice_enter_phrase"] == "green radish")
+voice.event_generate("<space>")
+assert upd(lambda: ("toggle", "voice_enter_enabled") not in win.jobs)
+assert len(saves) == n + 6 and not cfg["voice_enter_enabled"] and cfg["continuous_input"]
 
 n, sl = len(saves), win.ctl["opacity"]
 sl.event_generate("<Button-1>", x=10, y=16)
