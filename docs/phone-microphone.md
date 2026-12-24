@@ -94,7 +94,7 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Continuous input
 
-With Windows 1.9.0, focus the destination field before speaking. Choose the
+With Windows 1.9.0 or later, focus the destination field before speaking. Choose the
 switch on the device where you start the session. Both switches default off.
 Changing a preference affects the next recording.
 
@@ -116,7 +116,7 @@ connection ends. The phone can pass 30 minutes as it releases processed
 audio. A backlog of 30 minutes of unprocessed phone audio cancels the take.
 
 **Enter** stays beside **Stop**. Tapping it finishes pending words before
-sending one Enter. Nothing submits automatically. Keep the same PC field
+sending one Enter. Pausing alone never sends a key. Keep the same PC field
 focused until the key is confirmed. A window change, held modifier, failed
 paste or a wait over 15 seconds can prevent delivery. Check the destination
 before retrying. A window check cannot distinguish fields in the same window.
@@ -125,6 +125,25 @@ When focus moves during recognition, look in History for the skipped text.
 Tap **Stop** or press Ctrl+Win to finish the remaining words. Stopping or
 disconnecting cancels a waiting Enter. Losing the link discards unfinished
 audio. Previously pasted passages stay in place.
+
+### Voice Enter
+
+On Windows 1.10.0 or later, open **Settings → Listening** and switch on
+**Voice Enter** before starting a continuous session. It defaults off.
+The phrase field starts with **green radish**. Choose a distinctive phrase
+of up to 80 characters. The same setting covers Windows, Android and browser
+sessions. The phone's manual Enter button remains available.
+
+Try it in a blank document first. Dictate a sentence, wait for the paste,
+say **green radish** by itself, then leave about 1.5 seconds of silence.
+Murmur presses Enter once and keeps listening. In a chat, this may send the
+message. Saying “add a green radish to the list” types that sentence instead.
+Murmur uses the local transcription, so a misheard phrase can appear as text.
+
+A recognized command stays out of the clipboard and history. Repeating the
+phrase twice in one passage still sends one key. A pending manual Enter takes
+precedence. Keep the same window focused. Stopping before recognition finishes
+cancels the spoken key. Restart the session after changing the phrase.
 
 ## Manual Enter and History
 
