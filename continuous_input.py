@@ -12,6 +12,23 @@ def voice_spans(audio):
     return get_speech_timestamps(audio, vad_options=options)
 
 
+DEFAULT_PHRASE = "green radish"
+
+
+def enter_phrase(cfg):
+    phrase = cfg.get("voice_enter_phrase", DEFAULT_PHRASE)
+    if cfg.get("voice_enter_enabled") is not True or not isinstance(phrase, str):
+        return ()
+    phrase = " ".join(phrase.split())
+    if len(phrase) > 80 or not any(c.isalnum() for c in phrase):
+        return ()
+    return _words(phrase)
+
+
+def _words(text):
+    return tuple(word.strip(".,!?;:…。！？、").casefold() for word in text.split())
+
+
 class Enter:
     """A single explicit key request, frozen at its audio and window boundary."""
 
@@ -23,7 +40,8 @@ class Enter:
 
 
 class Passages:
-    def __init__(self, rate):
+    def __init__(self, rate, phrase=()):
+        self.phrase = phrase
         self.rate = rate
         self.scanned = 0
         self.voice_end = None
@@ -31,6 +49,12 @@ class Passages:
         self.target = None
         self.last_target = None
         self.missed = False
+
+    def is_command(self, text):
+        if not self.phrase:
+            return False
+        # A repetition within one utterance still requests only one key.
+        return _words(text) in (self.phrase, self.phrase * 2)
 
     def cancel_enter(self):
         if self.enter:

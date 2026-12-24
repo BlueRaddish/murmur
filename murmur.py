@@ -48,7 +48,7 @@ import os
 import sys
 import threading
 import zlib
-from continuous_input import Enter, Passages
+from continuous_input import DEFAULT_PHRASE, Enter, Passages, enter_phrase
 from pathlib import Path
 
 # CTranslate2 ships Intel OpenMP, whose worker threads spin for 200 ms after every parallel
@@ -108,7 +108,9 @@ CTRL_KEYS = {Key.ctrl, Key.ctrl_l, Key.ctrl_r}
 CMD_KEYS = {Key.cmd, Key.cmd_l, Key.cmd_r}
 
 DEFAULTS = {"model": "base.en", "device": "cpu", "language": None, "mic": None, "trigger_vk": None,
-            "beam_size": 5, "streaming": True, "continuous_input": False, "retention_days": 7, "color": "#e63c3c",
+            "beam_size": 5, "streaming": True, "continuous_input": False,
+            "voice_enter_enabled": False, "voice_enter_phrase": DEFAULT_PHRASE,
+            "retention_days": 7, "color": "#e63c3c",
             "color_busy": "#ffaa32", "opacity": 0.9, "haze": False, "theme": "system", "wave": "ribbon",
             # Promptify: which engine writes the prompt, its model (blank = the engine's default),
             # the target the prompt is written for, whether one dictation may split into several
@@ -791,7 +793,7 @@ class Murmur:
         self.take.delivery = delivery
         try:
             if continuous:
-                self.take.flow = Passages(SAMPLE_RATE)
+                self.take.flow = Passages(SAMPLE_RATE, enter_phrase(self.cfg))
             elif not self.cfg.get("streaming", True):
                 raise RuntimeError("streaming off")   # whole take at release, like v0.5
             threading.Thread(target=self._stream_loop, args=(self.take,), daemon=True).start()
@@ -1306,9 +1308,24 @@ class Murmur:
     STREAM_GROW = 3.0    # after a pass that could commit nothing, this much new audio before retrying
     STREAM_KEEP = 1.5    # kept back after a window with no result: a word Whisper refused may be starting
 
-    def _paste_passage(self, take, text, final=False):
+    def _paste_passage(self, take, text, final=False, deadline=None):
         """Deliver once, even when Stop overlaps an in-flight pass. Caller holds ctl."""
         flow = take.flow
+        if flow.is_command(text):
+            # Stop never submits. An outstanding manual key owns this boundary.
+            if final or flow.enter:
+                return
+            if (flow.target and flow.last_target in (None, flow.target) and not flow.missed
+                    and flow.phrase == enter_phrase(self.cfg)
+                    and deadline is not None and time.monotonic() < deadline):
+                try:
+                    if self.typist.phone_key(expected=flow.target):
+                        flow.last_target = None
+                        return
+                except Exception as exc:
+                    log(f"  voice Enter failed: {exc}")
+            log("  voice Enter skipped")
+            return
         target = flow.target if flow.target is not None else self.typist.target()
         prefix = " " if target and target == flow.last_target else ""
         try:
@@ -1363,6 +1380,8 @@ class Murmur:
             return limit - flow.scanned >= SAMPLE_RATE // 5
 
         end, voiced = cut
+        # Count both queued audio and time spent waiting for the decoder.
+        deadline = time.monotonic() + 15 - (recorder.total - end) / SAMPLE_RATE
         text = ""
         if voiced or take.parts:
             audio = recorder.snapshot(take.committed)[:end - take.committed]
@@ -1377,7 +1396,7 @@ class Murmur:
             if isinstance(recorder, PhoneRecorder) and not recorder.companion.connected:
                 return False
             if text:
-                self._paste_passage(take, text)
+                self._paste_passage(take, text, deadline=deadline)
             elif voiced:
                 flow.missed = True
             take.parts.clear()
