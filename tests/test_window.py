@@ -687,6 +687,7 @@ assert upd(lambda: win.r_color.stacked and win.r_color.right.winfo_y() > win.r_c
 assert win.r_color.label.winfo_width() >= win.r_color.label.winfo_reqwidth() and win.r_color.label.winfo_x() == 0
 assert win.r_color.desc.winfo_width() >= win.r_color.desc.winfo_reqwidth() and win.r_color.desc.winfo_width() <= win.r_color.left.winfo_width()
 assert edge(win.r_color.right) == edge(win.r_mic.right) and not win.r_mic.stacked and not win.r_days.stacked
+assert edge(win.ctl["continuous_input"]) == edge(win.r_mic.right)
 wide = win._footer(win.views["settings"], [(("Ctrl", "Space"), "a hint that runs on and on")] * 6)
 wide.grid(row=5, column=0, sticky="ew")
 assert upd(lambda: wide.winfo_width() == win.foot_s.winfo_width())
@@ -764,6 +765,7 @@ for _ in range(60):
     seen.append(f)
     assert f.startswith(str(win.views["settings"]) + ".") or f.startswith(str(win.side)), f
 assert len(seen) >= 10, seen                             # ... and the whole path is reachable
+assert str(win.ctl["continuous_input"]) in seen
 assert win.views["settings"].winfo_ismapped() and win.views["history"].winfo_ismapped()
 win.b_copy.f.focus_force()                               # a History widget, covered right now
 root.update()
@@ -839,6 +841,21 @@ win.motion = True
 tg.event_generate("<Button-1>")
 assert tpx(27, 10) == W.rgb(win.pal["muted"])            # frame 1 again, no hover: muted knob
 assert upd(lambda: ("toggle", "haze") not in win.jobs, n=30) and cfg["haze"] is False
+
+# Existing configs lack this key. Continuous input starts off, saves immediately,
+# and can be switched back during a slide without disturbing the other toggles.
+continuous = win.ctl["continuous_input"]
+assert not cfg.get("continuous_input") and ipx(continuous.cget("image"), px_(18), px_(10)) == W.rgb(continuous["bg"])
+n = len(saves)
+continuous.event_generate("<Button-1>")
+assert len(saves) == n + 1 and saves[-1]["continuous_input"] is True
+continuous.focus_force()
+root.update()
+continuous.event_generate("<space>")
+assert len(saves) == n + 2 and saves[-1]["continuous_input"] is False
+continuous.event_generate("<Return>")
+assert upd(lambda: ("toggle", "continuous_input") not in win.jobs)
+assert len(saves) == n + 3 and cfg["continuous_input"] and not cfg["haze"]
 
 n, sl = len(saves), win.ctl["opacity"]
 sl.event_generate("<Button-1>", x=10, y=16)
@@ -1795,6 +1812,7 @@ assert win.view == "settings" and win.sel is sel_ and win.win.geometry().split("
 assert not any(k in win.jobs for k in ("slide", "skel", "track", "breathe")) and not any(isinstance(k, tuple) and k[0] in ("toggle", "blend") for k in win.jobs)
 assert set(win.jobs) <= {"show_sel"}, set(win.jobs)
 assert cfg["haze"] is True and ipx(win.ctl["haze"].cget("image"), px_(8), px_(10)) == W.rgb(win.pal["ring"])
+assert cfg["continuous_input"] and ipx(win.ctl["continuous_input"].cget("image"), px_(18), px_(10)) == W.rgb(win.pal["ring"])
 assert ipx(win.l_trig.cget("image"), px_(44), 0) == W.rgb(win.pal["stroke_top"]) and win.pal["stroke_top"] is not None
 assert ipx(win.l_trig.cget("image"), px_(44), px_(12)) == W.rgb(win.pal["ctl"])
 assert ipx(win.ctl["opacity"].itemcget(next(i for i in win.ctl["opacity"].find_all() if win.ctl["opacity"].type(i) == "image"), "image"), px_(10), px_(10)) == W.rgb(win.pal["ring"])
@@ -1821,6 +1839,7 @@ dark.editing = False
 assert dark.open_phone_prompt(h2.items[-1]) is None
 root.update()
 assert dark.view == "promptify" and dark.sel is h2.items[-1] and dark.drafting is None
+dark._cancel_all()      # the navigation slide must not run against the next window's widgets
 dark.win.destroy()
 
 big = W.AppWindow(root, fake_history(4), fresh_cfg(), lambda c: None, scale=1.5, theme="light")
