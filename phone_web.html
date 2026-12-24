@@ -85,6 +85,20 @@ p { color:var(--muted); margin:10px auto 0; max-width:330px; line-height:1.45; t
 #messages>* { grid-area:1 / 1; margin:0 }
 #enterFeedback { font-size:.92rem; color:var(--ink) }
 #enterFeedback:empty { display:none }
+#continuous {
+  background:none; color:var(--ink); min-height:44px; padding:0 8px; margin:8px auto 4px;
+  font-size:.94rem; font-weight:540;
+}
+#continuous:disabled { opacity:1 }
+#continuous:focus-visible { outline-offset:0 }
+#continuous::after {
+  content:""; box-sizing:border-box; width:40px; height:24px;
+  border-radius:20px; background:var(--muted) radial-gradient(circle at 12px 50%,var(--bg) 8.5px,transparent 9.5px);
+}
+#continuous[aria-checked=true]::after {
+  background:var(--accent) radial-gradient(circle at 28px 50%,var(--solid) 8.5px,transparent 9.5px);
+}
+#continuous:not([hidden]) + #controls { margin-top:0 }
 #controls {
   --size:60px;
   position:relative; display:flex; align-items:center; gap:12px;
@@ -183,6 +197,7 @@ dialog p { margin:14px 0 0; font-size:.94rem }
   #art { height:calc(42px + env(safe-area-inset-bottom)) }
   #clock { font-size:2.25rem }
   #controls { --size:48px; margin-top:14px }
+  #continuous { margin-block:0 }
   p { margin-top:5px; font-size:.92rem; max-width:390px }
 }
 </style>
@@ -221,6 +236,7 @@ dialog p { margin:14px 0 0; font-size:.94rem }
       <p id="hint" role="status">Your PC can start and stop recording while this page is open.</p>
       <span id="enterFeedback" role="status"></span>
     </div>
+    <button id="continuous" role="switch" aria-checked="false" hidden>Continuous input</button>
     <div id="controls">
     <button id="action">
       <svg id="linkIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3M8.5 15.5l7-7"/></svg>

@@ -4,14 +4,27 @@ const action=el('action'), leave=el('leave'), heading=document.querySelector('h1
 const token=location.hash.slice(1);
 history.replaceState(null,'',location.pathname);
 const sheet=el('device'), label=el('label'), reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
-const enter=el('enter');
-let canEnter=false,enterPending=false,enterTimer;
+const enter=el('enter'),mode=el('continuous'),modeKey='murmur.mic.continuous';
+let canEnter=false,enterPending=false,enterTimer,enterSession;
+let canContinuous=false,preferContinuous=false,continuousTake=false;
+try{preferContinuous=localStorage.getItem(modeKey)==='on'}catch{}
+mode.onclick=()=>{
+  if(mode.disabled || mode.hidden)return;
+  preferContinuous=!preferContinuous;
+  try{localStorage.setItem(modeKey,preferContinuous?'on':'off')}catch{}
+  ready();
+};
 function controls(){
+  mode.hidden=!linked || !canContinuous;
+  mode.disabled=!!current || busy || action.disabled;
+  mode.setAttribute('aria-checked',String(current?continuousTake:preferContinuous));
+  const merged=!!current && !continuousTake;
   enter.hidden=!linked || !canEnter;
-  enter.disabled=enter.hidden || !!current || busy || enterPending || action.disabled || !!waiting?.enterUntil;
-  enter.setAttribute('aria-hidden',String(enter.hidden || !!current));
+  enter.disabled=enter.hidden || merged || (!!current && !mic) || busy || enterPending ||
+                 action.disabled || !!waiting?.enterUntil;
+  enter.setAttribute('aria-hidden',String(enter.hidden || merged));
   el('controls').classList.toggle('paired',!enter.hidden);
-  el('controls').classList.toggle('expanded',canEnter && !!current);
+  el('controls').classList.toggle('expanded',canEnter && merged);
   historyButton.hidden=!linked || !canBrowse;
   historyButton.disabled=historyButton.hidden || busy || !!current || action.disabled || !pcIdle;
   if(historyButton.disabled && library.open)closeHistory();
@@ -25,7 +38,7 @@ function enterMessage(message='',result=''){
     libraryStatus.classList.toggle('quiet',result==='ok');
     libraryStatus.textContent=message;
   }
-  if(message)enterTimer=setTimeout(()=>enterMessage(),result==='ok'?1050:2600);
+  if(message && !enterPending)enterTimer=setTimeout(()=>enterMessage(),result==='ok'?1050:2600);
 }
 enter.onkeydown=e=>{if(e.repeat)e.preventDefault()};
 enter.onclick=()=>{
@@ -43,16 +56,16 @@ enter.onclick=()=>{
 };
 function sendEnter(){
   if(enter.disabled || document.hidden)return;
-  enterPending=true;
-  enterMessage();
+  enterPending=true;enterSession=current;
+  enterMessage(current?'Finishing speech before Enter…':'');
   controls();
   // A lost acknowledgement must never cause another keypress.
   enterTimer=setTimeout(()=>{
     enterPending=false;
     enterMessage('Enter unconfirmed. Check your PC.','error');
     controls();
-  },4500);
-  command('request_enter');
+  },current?18000:4500);
+  command('request_enter',current?{id:current}:{});
 }
 const library=el('library'),historyButton=el('historyButton'),libraryStatus=el('libraryStatus');
 const rows=el('rows'),entries=el('entries'),detail=el('detail'),back=el('historyBack');
@@ -401,7 +414,8 @@ function show(title,hint,text,live=false,success=false){
     if(sheet.open)sheet.close();
   }
 }
-function ready(hint='Tap Record or hold Ctrl + Win on your PC.',success=false){
+function ready(hint,success=false){
+  hint??=canContinuous && preferContinuous?'Pause to paste on your PC.':'Tap Record or hold Ctrl + Win on your PC.';
   busy=false;
   show('Ready to record',hint,'Record',false,success);
 }
@@ -409,6 +423,10 @@ function transcribing(){
   show('Transcribing…','Your PC is turning speech into text.',null);
 }
 function release(){
+  if(enterPending && enterSession===current){
+    enterPending=false;
+    enterMessage();
+  }
   current=null;clearInterval(timer);
   cancelAnimationFrame(animation);
   if(analyser){analyser.disconnect();analyser=null}
@@ -440,10 +458,12 @@ function failed(id,message){
   if(id!==current)return;
   release();command('error',{id,message});ready(message);
 }
-async function start(id){
+async function start(id,continuous){
   if(current || document.hidden){command('error',{id,message:'Open the microphone page first.'});return}
   cancelAnimationFrame(settleFrame);settleFrame=null;
   awaitingResult=false;busy=false;current=id;
+  // A PC-initiated take can differ from this browser's next-record preference.
+  continuousTake=canContinuous && continuous===true;
   show('Starting microphone','Allow microphone access if prompted.','Cancel');
   try{
     await ctx.resume();
@@ -475,11 +495,12 @@ async function start(id){
     };
     source.connect(node);node.connect(ctx.destination);
     started=performance.now();command('started',{id});
-    show('Recording','Keep this page open while you dictate.','Stop & transcribe',true);
+    if(continuousTake)show('Listening','Pause to paste. Keep this page open.','Stop',true);
+    else show('Recording','Keep this page open while you dictate.','Stop & transcribe',true);
     meter(id);
     function update(){
       const seconds=Math.floor((performance.now()-started)/1000);
-      if(seconds>=1800){failed(id,'30-minute recording limit reached.');return}
+      if(!continuousTake && seconds>=1800){failed(id,'30-minute recording limit reached.');return}
       el('clock').textContent=[Math.floor(seconds/60),seconds%60].map(v=>String(v).padStart(2,'0')).join(':');
     }
     update();timer=setInterval(update,500);
@@ -497,17 +518,17 @@ function receive(e){
   if(m.op==='state'){busy=m.state==='busy';pcIdle=m.state==='idle';controls()}
   if(m.op==='ping')command('pong');
   else if(m.op==='hello_ack'){
-    linked=pcIdle=true;canEnter=m.enter===true;
+    linked=pcIdle=true;canEnter=m.enter===true;canContinuous=m.continuous===true;
     canBrowse=m.history===true;canPaste=m.paste===true;ready();
   }
   else if(m.op==='library')historyReply(m);
-  else if(m.op==='enter_result' && enterPending){
+  else if(m.op==='enter_result' && enterPending && (!m.id || m.id===enterSession)){
     enterPending=false;
     if(m.ok===true)enterMessage('Enter sent','ok');
     else enterMessage('Enter wasn’t sent. Check your PC.','error');
     controls();
   }
-  else if(m.op==='start')start(m.id);
+  else if(m.op==='start')start(m.id,m.continuous);
   else if(m.op==='stop' && current===m.id){
     awaitingResult=!!mic;
     if(awaitingResult)settle();
@@ -542,7 +563,11 @@ action.onclick=()=>{
   if(!linked){connect();return}
   action.disabled=true;controls();
   if(current){command('request_stop');label.textContent='Stopping…'}
-  else{ctx.resume().catch(()=>{});command('request_start');label.textContent='Starting…'}
+  else{
+    ctx.resume().catch(()=>{});
+    command('request_start',canContinuous?{continuous:preferContinuous}:{});
+    label.textContent='Starting…';
+  }
   requestTimer=setTimeout(()=>{if(linked && action.disabled)closeLink('Recording request timed out.')},7000);
 };
 leave.onclick=()=>closeLink('Microphone off.');
