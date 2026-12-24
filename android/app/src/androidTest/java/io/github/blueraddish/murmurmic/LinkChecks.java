@@ -15,7 +15,21 @@ import org.json.JSONObject;
 
 /** Actual foreground-service/audio lifecycle on an owned emulator; Bluetooth is not simulated as passing. */
 public class LinkChecks extends Instrumentation {
-    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    private boolean previews,controlsOnly;
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        previews=args!=null && "true".equals(args.getString("previews"));
+        controlsOnly=args!=null && "true".equals(args.getString("controls"));
+        start();
+    }
+    private void preview(String name) throws Exception {
+        if(!previews) return;
+        Thread.sleep(650);
+        android.graphics.Bitmap bitmap=getUiAutomation().takeScreenshot();
+        try(FileOutputStream file=getTargetContext().openFileOutput(name+".png",Context.MODE_PRIVATE)) {
+            require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file),"Screenshot failed");
+        } finally { bitmap.recycle(); }
+    }
     void require(boolean condition,String message) { if(!condition) throw new AssertionError(message); }
     interface Condition { boolean check(); }
     void await(Condition condition,String message) throws Exception {
@@ -106,12 +120,107 @@ public class LinkChecks extends Instrumentation {
         }
     }
 
+    private void continuousInput(MainActivity screen,MicService service,Wire channel,ByteArrayOutputStream bytes) throws Exception {
+        String id=UUID.randomUUID().toString();
+        try {
+            runOnMainSync(()->{
+                MicService.linked=MicService.canEnter=true;
+                MicService.canContinuous=false;
+                screen.selected="Desktop PC";
+                screen.render();
+                require(!screen.mode.isShown(),"Old desktop exposed unsupported mode");
+                MicService.canContinuous=true;
+                screen.render();
+                require(screen.mode.isEnabled(),"Switch missing");
+            });
+            waitForIdleSync();
+            if(screen.mode.isChecked()) tap(screen,"Continuous input");
+            tap(screen,"Continuous input");
+            require(screen.getPreferences(0).getBoolean("continuous",false),"Mode was not saved");
+            preview("continuous-ready");
+            runOnMainSync(screen.primary::performClick);
+            JSONObject request=outgoing(channel,bytes);
+            require("request_start".equals(request.getString("op")) && request.getBoolean("continuous"),"Missing mode");
+            // Drive a desktop-confirmed take without writing PCM into the control fixture.
+            runOnMainSync(()->{
+                service.takeId=id;
+                MicService.continuous=MicService.recording=true;
+                MicService.startedAt=SystemClock.elapsedRealtime()-72000;
+                float[] peaks=new float[VoiceBands.COUNT];
+                for(int i=0;i<peaks.length;i++) peaks[i]=(float)(.48+.27*Math.cos(i*.64)+.17*Math.sin(i*2.4));
+                MicService.spectrum=peaks;
+                screen.render();
+                require(screen.mode.isChecked() && !screen.mode.isEnabled(),"Mode changed during take");
+                require(screen.enter.isEnabled() && screen.enter.isShown(),"Enter missing while listening");
+            });
+            waitForIdleSync();
+            require(bytes.size()==0,"Unexpected automatic Enter");
+            preview("continuous-live");
+            if(previews) {
+                runOnMainSync(screen.themeButton::performClick);
+                preview("continuous-alt");
+                runOnMainSync(screen.themeButton::performClick);
+            }
+            tap(screen,"Enter on PC");
+            JSONObject key=outgoing(channel,bytes);
+            require("request_enter".equals(key.getString("op")) && id.equals(key.getString("id")),"Unscoped key");
+            service.receiveEnter(new JSONObject().put("id","old").put("ok",true));
+            service.requestEnter();
+            require(MicService.enterPending && bytes.size()==0,"Pending key replayed or acknowledged by wrong take");
+            service.receiveEnter(new JSONObject().put("id",id).put("ok",true));
+            runOnMainSync(()->{
+                screen.render();
+                require(MicService.recording && screen.enter.isEnabled(),"Enter stopped input");
+                screen.primary.performClick();
+            });
+            require("request_stop".equals(outgoing(channel,bytes).getString("op")),"Stop unavailable");
+            runOnMainSync(()->{
+                MicService.recording=MicService.continuous=false;
+                MicService.spectrum=null;
+                screen.render();
+                // A regular desktop take temporarily overrides the saved phone preference.
+                MicService.recording=true;
+                screen.render();
+                require(!screen.enter.isEnabled() && !screen.mode.isChecked(),"Normal take exposed Enter");
+                MicService.recording=false;
+                screen.render();
+                require(screen.mode.isChecked(),"Desktop override erased preference");
+            });
+            tap(screen,"Continuous input");
+        } finally {
+            MicService.linked=MicService.canEnter=MicService.canContinuous=MicService.recording=MicService.continuous=false;
+            MicService.spectrum=null;
+            MicService.enterResult=0;
+            MicService.enterPending=false;
+        }
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         Context context=getTargetContext();
         try {
             require(Build.FINGERPRINT.startsWith("google/sdk_gphone") || Build.PRODUCT.startsWith("sdk_gphone"),"This check is restricted to the owned emulator");
-            startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            MainActivity screen=(MainActivity)startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if(controlsOnly) {
+                ByteArrayOutputStream controlFrames=new ByteArrayOutputStream();
+                MicService fake=new MicService();
+                fake.wire=new Wire(new ByteArrayInputStream(new byte[0]),controlFrames);
+                fake.running=true;
+                MicService.instance=fake;
+                try {
+                    continuousInput(screen,fake,fake.wire,controlFrames);
+                    result.putBoolean("continuous_input_and_live_enter",true);
+                    result.putBoolean("emulator_controls_only",true);
+                    result.putBoolean("physical_bluetooth_or_phone",false);
+                    result.putBoolean("passed",true);
+                    finish(Activity.RESULT_OK,result);
+                } finally {
+                    fake.running=false;
+                    fake.actions.shutdownNow(); fake.watchdog.shutdownNow();
+                    MicService.instance=null;
+                }
+                return;
+            }
             BluetoothAdapter adapter=context.getSystemService(BluetoothManager.class).getAdapter();
             require(adapter!=null && adapter.isEnabled(),"Enable the emulator Bluetooth adapter first");
             context.stopService(new Intent(context,MicService.class));
@@ -153,6 +262,8 @@ public class LinkChecks extends Instrumentation {
             result.putInt("emulated_microphone_samples",samples);
             result.putBoolean("actual_audio_record_stop_release",true);
             bytes.reset();
+            continuousInput(screen,service,fixture,bytes);
+            result.putBoolean("continuous_input_and_live_enter",true);
             historyEnter(service,fixture,bytes);
             result.putBoolean("history_enter_after_confirmed_paste",true);
             context.stopService(new Intent(context,MicService.class));
