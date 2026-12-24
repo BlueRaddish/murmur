@@ -1,4 +1,5 @@
 """Phone session state and recorder, independent of the Bluetooth implementation."""
+from concurrent.futures import Future
 import queue
 import threading
 import time
@@ -72,7 +73,7 @@ class Companion:
                     raise EOFError('Connection cancelled')
                 self.writer = Writer(stream)
                 self.share_history = lab or share_history
-                self.writer.command('hello_ack',version=VERSION,enter=self.on_enter is not None,
+                self.writer.command('hello_ack',version=VERSION,enter=self.on_enter is not None,continuous=True,
                                     history=self.share_history,paste=self.share_history,
                                     **({'palette':self.palette} if self.palette else {}))
                 self.lab = lab
@@ -143,20 +144,43 @@ class Companion:
                         if generation != self.generation or not self.connected:
                             return
                         writer = self.writer
+                        token = msg.get('id')
                         try:
-                            ok = bool(self.on_enter())
+                            result = (self.on_enter() if token is None or (self.session and token == str(self.session))
+                                      else False)
                         except Exception:
-                            ok = False
-                    writer.command('enter_result',ok=ok)
+                            result = False
+                    # A live Enter may wait for outstanding text. Keep draining PCM
+                    # and Stop on this same reader while the decoder finishes.
+                    args = (writer, generation, token, result)
+                    if isinstance(result, Future):
+                        threading.Thread(target=self._answer_enter,args=args,daemon=True).start()
+                    else:
+                        self._answer_enter(*args)
                 elif op == 'library' and self.share_history:
                     self.library.put_nowait((generation,msg))
                 elif op in ('request_start','request_stop'):
                     if self.on_request is not None:
-                        threading.Thread(target=self.on_request,args=(op,generation,self.session),daemon=True).start()
+                        args = (op,generation,self.session)
+                        if op == 'request_start' and 'continuous' in msg:
+                            args += (msg['continuous'] is True,)
+                        threading.Thread(target=self.on_request,args=args,daemon=True).start()
                     else:
                         threading.Thread(target=self.on_action,args=(op,),daemon=True).start()
                 elif op != 'pong':
                     raise ValueError('Unknown phone command')
+        except Exception as exc:
+            self._lost(generation,str(exc))
+
+    def _answer_enter(self,writer,generation,token,result):
+        if isinstance(result, Future):
+            try:
+                result = result.result(timeout=16)
+            except Exception:
+                result = False
+        try:
+            if generation == self.generation:
+                writer.command('enter_result',ok=bool(result),**({'id':token} if token else {}))
         except Exception as exc:
             self._lost(generation,str(exc))
 
@@ -192,7 +216,7 @@ class Companion:
                 self._lost(generation,str(exc))
                 return
 
-    def begin(self,on_audio):
+    def begin(self,on_audio,continuous=False):
         with self.lock:
             if not self.connected:
                 raise RuntimeError('Connect your phone in Devices → External connections first')
@@ -210,7 +234,7 @@ class Companion:
                 with self.lock:
                     if generation != self.generation or self.session != session:
                         return
-                self.send('start',id=str(session))
+                self.send('start',id=str(session),continuous=bool(continuous))
                 sent.set()
                 deadline = time.monotonic()+5
                 while not started.is_set() and not ended.is_set() and time.monotonic()<deadline:
