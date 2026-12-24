@@ -12,7 +12,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 
-/** One touch target as soon as recording starts. Only the painted shapes move. */
+/** Normal takes merge the actions. Continuous takes keep two independent targets. */
 final class RecorderRow extends FrameLayout {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final ArgbEvaluator tint=new ArgbEvaluator();
@@ -20,7 +20,7 @@ final class RecorderRow extends FrameLayout {
     private final ImageButton enter;
     private final int diameter, gap, padding;
     private int panel, accent=PhonePalette.DEFAULT.record;
-    private boolean paired, live;
+    private boolean paired, merged;
     private float progress;
     private ValueAnimator motion;
 
@@ -43,20 +43,20 @@ final class RecorderRow extends FrameLayout {
         invalidate();
     }
 
-    void update(boolean connected,boolean recording,int paper) {
+    void update(boolean connected,boolean merge,int paper) {
         panel=paper;
         invalidate();
-        if(connected==paired && recording==live) return;
+        if(connected==paired && merge==merged) return;
         boolean animate=connected && paired && isLaidOut() && ValueAnimator.areAnimatorsEnabled();
         paired=connected;
-        live=recording;
+        merged=merge;
         if(motion!=null) motion.cancel();
         LayoutParams params=(LayoutParams)record.getLayoutParams();
-        params.setMarginEnd(paired && !live?diameter+gap:0);
+        params.setMarginEnd(paired && !merged?diameter+gap:0);
         record.setLayoutParams(params);
-        enter.setImportantForAccessibility(paired && !live?IMPORTANT_FOR_ACCESSIBILITY_AUTO:
+        enter.setImportantForAccessibility(paired && !merged?IMPORTANT_FOR_ACCESSIBILITY_AUTO:
                 IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        float target=paired && !live?0:1;
+        float target=paired && !merged?0:1;
         if(!animate || progress==target) {
             frame(target);
             return;
@@ -73,7 +73,7 @@ final class RecorderRow extends FrameLayout {
         enter.setVisibility(value==1?View.INVISIBLE:View.VISIBLE);
         enter.setImageAlpha(Math.round(255*Math.max(0,1-value*3)));
         // Keep the label over the moving pill, clear of the disappearing arrow.
-        int extra=Math.round((diameter+gap)*((paired && !live?0:1)-value));
+        int extra=Math.round((diameter+gap)*((paired && !merged?0:1)-value));
         record.setPaddingRelative(padding+Math.max(0,-extra),record.getPaddingTop(),
                 padding+Math.max(0,extra),record.getPaddingBottom());
         enter.setTranslationX((getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?1:-1)*shift());

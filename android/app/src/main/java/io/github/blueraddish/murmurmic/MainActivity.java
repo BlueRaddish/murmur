@@ -23,6 +23,9 @@ public class MainActivity extends Activity {
     ImageView mark;
     RecorderTheme theme;
     Button primary;
+    int actionGap;
+    Switch mode;
+    boolean useContinuous;
     ImageButton devices, history, themeButton, enter;
     RecorderRow actions;
     Dialog picker;
@@ -145,11 +148,30 @@ public class MainActivity extends Activity {
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); readout.addView(state,row(0));
         clock=label("",compact?42:58,ink,false); clock.setFontFeatureSettings("tnum");
         clock.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
-        clock.setLetterSpacing(-.04f); readout.addView(clock,row(0));
+        clock.setLetterSpacing(-.04f); clock.setSingleLine();
+        clock.setAutoSizeTextTypeUniformWithConfiguration(20,compact?42:58,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        readout.addView(clock,row(0));
         detail=label("",compact?14:16,muted,false); detail.setMaxWidth(dp(360));
         detail.setPadding(dp(2),dp(8),dp(2),0); controls.addView(detail,new LinearLayout.LayoutParams(-2,-2));
         error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         controls.addView(error,row(10));
+        useContinuous=getPreferences(0).getBoolean("continuous",false);
+        mode=new Switch(this);
+        mode.setText("Continuous input");
+        mode.setTextSize(compact?14:15);
+        mode.setMinHeight(dp(48));
+        mode.setSwitchPadding(dp(12));
+        mode.setPaddingRelative(dp(12),0,dp(12),0);
+        mode.setGravity(Gravity.CENTER_VERTICAL);
+        mode.setVisibility(View.GONE);
+        mode.setOnClickListener(v->{
+            if(!MicService.recording && pendingUntil==0) {
+                useContinuous=mode.isChecked();
+                getPreferences(0).edit().putBoolean("continuous",useContinuous).apply();
+            }
+            render();
+        });
+        controls.addView(mode,new LinearLayout.LayoutParams(-2,-2));
         int diameter=dp(compact?56:64);
         primary=button(compact?17:18);
         primary.setPadding(dp(14),dp(6),dp(14),dp(6));
@@ -161,14 +183,14 @@ public class MainActivity extends Activity {
         enter.setTooltipText("Press Enter on your PC");
         enter.setOnClickListener(v->{
             MicService service=MicService.instance;
-            if(service!=null && !MicService.recording && pendingUntil==0) service.requestEnter();
+            if(service!=null && pendingUntil==0) service.requestEnter();
             render();
         });
         actions=new RecorderRow(this,primary,enter,diameter,dp(12));
         signal.setButton(actions);
         int pairWidth=dp(228)+diameter+dp(12);
         LinearLayout.LayoutParams actionRow=new LinearLayout.LayoutParams(pairWidth,-2);
-        actionRow.topMargin=dp(compact?22:30); controls.addView(actions,actionRow);
+        actionGap=dp(compact?22:30); actionRow.topMargin=actionGap; controls.addView(actions,actionRow);
 
         scroll.setOnApplyWindowInsetsListener((v,insets)-> {
             signal.setNavigationInset(insets.getSystemWindowInsetBottom());
@@ -204,6 +226,11 @@ public class MainActivity extends Activity {
         history.setColorFilter(ink);
         history.setBackground(ripple(paper,ink,48));
         enter.setBackground(ripple(Color.TRANSPARENT,ink,50));
+        int[][] states={{android.R.attr.state_checked},{}};
+        mode.setTextColor(ink);
+        mode.setThumbTintList(new ColorStateList(states,new int[]{accent,muted}));
+        mode.setTrackTintList(new ColorStateList(states,new int[]{theme.light?0xff9acdb8:0xff2f6855,
+                theme.light?0xffbdcad1:0xff3c4c54}));
         signal.setLight(theme.light);
         lastRender="";
     }
@@ -328,7 +355,7 @@ public class MainActivity extends Activity {
             if(!MicService.linked) disconnect();
             else if(pendingUntil==0) {
                 pendingStart=!MicService.recording; pendingUntil=SystemClock.elapsedRealtime()+6000;
-                service.request(pendingStart);
+                service.request(pendingStart,useContinuous);
             }
         } else if(!permitted()) {
             if(denied) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
@@ -356,14 +383,18 @@ public class MainActivity extends Activity {
         signal.sample(live,busy,colors,MicService.completedAt,linked && problem.isEmpty());
         if(live) {
             long s=Math.max(0,now-MicService.startedAt)/1000;
-            String elapsed=String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);
+            String elapsed=s<3600?String.format(Locale.ROOT,"%02d:%02d",s/60,s%60):
+                    String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,(s/60)%60,s%60);
             if(!elapsed.contentEquals(clock.getText())) clock.setText(elapsed);
         }
         long result=MicService.enterResult;
         boolean sent=linked && result>0 && now-result<650;
         boolean refused=linked && result<0 && now+result<3000;
-        boolean showEnter=linked && MicService.canEnter && !live;
-        String key=Arrays.asList(showEnter,MicService.enterPending,sent,refused,active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
+        boolean supported=linked && MicService.canContinuous;
+        // The desktop may initiate a take in a different mode. Do not overwrite the phone preference.
+        boolean continuous=supported && (live?MicService.continuous:useContinuous);
+        boolean showEnter=linked && MicService.canEnter && (!live || continuous);
+        String key=Arrays.asList(supported,continuous,showEnter,MicService.enterPending,sent,refused,active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
         int hue=busy?colors.busy:colors.record;
@@ -371,10 +402,12 @@ public class MainActivity extends Activity {
         String title,hint,action;
         int glyph=0;
         if(linked) {
-            title=live?"Recording":busy?"Transcribing…":"Ready to record";
+            title=live?(continuous?"Listening":"Recording"):busy?"Transcribing…":"Ready to record";
             hint=status.startsWith("Select")?status:computer();
             if(!live && status.startsWith("Transcribed")) hint="Transcribed on "+computer();
-            action=live?"Stop & transcribe":"Record";
+            if(continuous && !busy && !status.startsWith("Select"))
+                hint=live && MicService.enterPending?"Finishing before Enter…":"Pause to paste on your PC.";
+            action=live?(continuous?"Stop":"Stop & transcribe"):"Record";
             glyph=live?R.drawable.ic_stop:R.drawable.ic_mic;
         } else if(active) {
             title="Waiting for your PC";
@@ -407,7 +440,15 @@ public class MainActivity extends Activity {
         state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
         detail.setText(refused?"Focus a PC text field and release modifier keys.":hint);
-        actions.update(linked && MicService.canEnter,live,paper);
+        if((mode.getVisibility()==View.VISIBLE)!=supported) {
+            mode.setVisibility(supported?View.VISIBLE:View.GONE);
+            LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)actions.getLayoutParams();
+            params.topMargin=supported?dp(8):actionGap;
+            actions.setLayoutParams(params);
+        }
+        mode.setChecked(continuous);
+        mode.setEnabled(!locked && !busy);
+        actions.update(linked && MicService.canEnter,live && !continuous,paper);
         enter.setEnabled(showEnter && pendingUntil==0 && !MicService.transcribing && !MicService.enterPending);
         enter.setAlpha(!showEnter || enter.isEnabled() || pendingStart && pendingUntil!=0?1f:.45f);
         enter.setImageResource(sent?R.drawable.ic_check:R.drawable.ic_enter);
