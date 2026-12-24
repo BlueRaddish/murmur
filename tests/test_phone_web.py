@@ -1,6 +1,6 @@
 """Opt-in real TLS, browser and PCM checks with a synthetic audio source only."""
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 from pathlib import Path
 import ssl
@@ -48,8 +48,10 @@ def check(engine,folder,output,light=False):
     phone=Companion()
     enters=[]
     release_enter=threading.Event()
+    live_enter=Future()
     def fake_enter():
         enters.append(phone.session)
+        if phone.session is not None:return live_enter
         return release_enter.wait(3) and len(enters)!=2
     phone.on_enter=fake_enter
     pasted=[]
@@ -72,12 +74,12 @@ def check(engine,folder,output,light=False):
     def open_link():
         try: phone.connect('127.0.0.1',lambda:stream,share_history=True)
         except Exception as exc: errors.append(str(exc))
-    def activity(op):
+    def activity(op,generation,token,continuous=False):
         try:
-            if op=='request_start':phone.begin(pcm.extend)
+            if op=='request_start':phone.begin(pcm.extend,continuous=continuous)
             else:phone.finish()
         except Exception as exc:errors.append(str(exc))
-    phone.on_action=activity
+    phone.on_request=activity
     threading.Thread(target=open_link,daemon=True).start()
     wait(lambda:stream.url or errors)
     assert not errors,errors
@@ -154,6 +156,8 @@ def check(engine,folder,output,light=False):
               const status=rect('section'),action=rect('#action'),hint=rect('#hint');
               const center=(status.top+status.bottom)/2/innerHeight;
               const live=document.body.classList.contains('live');
+              const mode=document.querySelector('#continuous');
+              const continuous=mode.getAttribute('aria-checked')==='true';
               const haze=!document.querySelector('#haze').hidden;
               const devices=rect('#devices'),theme=rect('#theme');
               const enter=rect('#enter');
@@ -166,10 +170,12 @@ def check(engine,folder,output,light=False):
                      (inside ? (enter.width>=48 && enter.width===enter.height &&
                        enter.top>=content.bottom && enter.bottom<=sheet.bottom &&
                        sheet.right-enter.right<24 && enter.right<=sheet.right) :
-                     !enter.width || (live ? hidden && action.width===rect('#controls').width :
+                     !enter.width || (live && !continuous ? hidden && action.width===rect('#controls').width :
                       !hidden && enter.width>=48 && enter.width===enter.height &&
                        enter.left>action.right && Math.abs(enter.right+action.left-innerWidth)<1 &&
                        Math.abs(enter.top-action.top)<1)) &&
+                     (mode.hidden || (rect('#continuous').height>=44 &&
+                       rect('#continuous').top>=hint.bottom && rect('#continuous').bottom<=action.top)) &&
                      status.bottom<hint.top && Math.abs(status.left+status.right-innerWidth)<1 &&
                      (rect('#spotlight').width>0)===haze &&
                      !document.querySelector('.ring') && theme.width>=44 && devices.width>=44 &&
@@ -183,6 +189,8 @@ def check(engine,folder,output,light=False):
         screen('connect')
         enter=page.get_by_role('button',name='Send Enter to PC')
         history_button=page.locator('#historyButton')
+        mode=page.get_by_role('switch',name='Continuous input')
+        assert mode.is_hidden()
         assert history_button.is_hidden()
         assert enter.is_hidden()
         page.locator('#action').click()
@@ -200,6 +208,7 @@ def check(engine,folder,output,light=False):
         heights="Array.from(document.querySelectorAll('#bars rect'),b=>+b.getAttribute('height'))"
         rest=page.evaluate(heights)
         assert page.evaluate(colors)==['rgb(254,201,135)','rgb(141,185,252)']
+        assert mode.is_enabled() and mode.get_attribute('aria-checked')=='false'
         screen('ready')
         history_button.tap()
         respond('list')
@@ -448,6 +457,70 @@ def check(engine,folder,output,light=False):
         if output:
             (output/(name+'-frames.json')).write_text(json.dumps(dict(stop=stop_samples,success=frames)))
 
+        # Continuous capture keeps a separate Enter target. It never sends a
+        # key automatically, replays a tap while pending, or closes the track.
+        mode.focus()
+        page.keyboard.press('Space')
+        assert mode.get_attribute('aria-checked')=='true'
+        page.keyboard.press('Space')
+        assert mode.get_attribute('aria-checked')=='false'
+        mode.tap()
+        assert page.evaluate("localStorage.getItem('murmur.mic.continuous')==='on'")
+        screen('continuous-ready')
+        page.locator('#action').tap()
+        page.get_by_text('Listening',exact=True).wait_for()
+        wait(lambda:phone.started.is_set())
+        wait(lambda:page.evaluate(heights+".some(h=>h>40)"))
+        assert mode.is_disabled() and history_button.is_disabled()
+        assert page.locator('#label').inner_text()=='Stop'
+        assert [page.locator(k).bounding_box() for k in ('#action','#enter')]==bounds
+        assert enter.is_enabled() and len(enters)==2
+        session=phone.session
+        page.evaluate("window.originalTrack=lastTrack")
+        screen('continuous-live')
+        enter.tap()
+        wait(lambda:len(enters)==3)
+        assert enters[-1]==session and session is not None
+        assert enter.is_disabled() and page.locator('#action').is_enabled()
+        page.evaluate("document.querySelector('#enter').click()")
+        received=len(pcm)
+        wait(lambda:len(pcm)>received+5000)
+        phone.send('enter_result',ok=True,id='another-take')
+        page.get_by_text('Finishing speech before Enter',exact=False).wait_for()
+        assert enter.is_disabled()
+        live_enter.set_result(True)
+        page.get_by_text('Enter sent',exact=True).wait_for()
+        assert enter.is_enabled() and len(enters)==3 and phone.session==session
+        assert page.evaluate("lastTrack===originalTrack && lastTrack.readyState==='live'")
+        page.set_viewport_size({'width':320,'height':568})
+        page.locator('#enterFeedback').wait_for(state='hidden')
+        screen('continuous-compact')
+        # Advance only the visual clock, keeping the real microphone graph live.
+        page.evaluate("started-=1805*1000")
+        wait(lambda:page.locator('#clock').inner_text().startswith('30:'))
+        assert enter.is_enabled() and phone.session==session and not phone.error
+        page.locator('#action').tap()
+        wait(lambda:phone.session is None)
+        phone.send('complete')
+        phone.send('state',state='idle')
+        wait(settled)
+        assert mode.is_enabled() and mode.get_attribute('aria-checked')=='true'
+        assert page.evaluate("originalTrack.readyState==='ended'") and len(enters)==3
+        page.set_viewport_size({'width':390,'height':844})
+        mode.tap()
+        assert mode.get_attribute('aria-checked')=='false'
+        # PC start overrides the local preference only for this take.
+        phone.begin(pcm.extend,continuous=True)
+        page.get_by_text('Listening',exact=True).wait_for()
+        assert mode.get_attribute('aria-checked')=='true' and enter.is_enabled()
+        phone.finish()
+        phone.send('complete')
+        phone.send('state',state='idle')
+        wait(lambda:mode.is_enabled() and mode.get_attribute('aria-checked')=='false')
+        wait(settled)
+        assert len(enters)==3
+        page.evaluate('samples.length=0')
+
         # No success is inferred from an early idle. A later explicit completion
         # still counts, even with haze disabled. A restart cancels its fade.
         phone.set_palette('#ff958a','#9cb6ff',False)
@@ -501,11 +574,11 @@ def check(engine,folder,output,light=False):
         page.locator('#devices').click()
         page.locator('#leave').click()
         wait(lambda:not phone.connected)
-        assert enter.is_hidden() and len(enters)==2
+        assert enter.is_hidden() and mode.is_hidden() and len(enters)==3
         assert history_button.is_hidden() and pasted==[records[-1]['text']]*3
         assert page.evaluate("window.lastTrack.readyState==='ended'")
         assert not errors,errors
-        print(json.dumps(dict(browser=name,pcm_bytes=len(pcm),negative_auth=True,
+        print(json.dumps(dict(browser=name,pcm_bytes=len(pcm),negative_auth=True,continuous_enter=True,
                               microphone='synthetic',real_apple_device=False,palette=True,
                               peak_bars=[low.index(max(low)),high.index(max(high))],silence=True,
                               stop_frames=len(stop_samples),success_frames=len(frames))),flush=True)
