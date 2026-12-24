@@ -366,4 +366,45 @@ if '--speech' in sys.argv:
         result['local_tts_through_phone_framing_to_whisper']=texts[0]
     finally: app.quit(); peer.close()
 
+    # Keep the same authenticated link running through natural pauses.
+    # Verify the actual Silero + Whisper path with a sink, never a real paste.
+    app = murmur.Murmur(dict(murmur.DEFAULTS,model='tiny.en',phone_enabled=True,streaming=False),'rebase, main')
+    peer = SocketPeer(b'')
+    app.phone.connect('fixture',lambda:peer)
+    class LiveSink:
+        target = staticmethod(lambda: 42)
+        foreground_is_ours = modifiers_down = staticmethod(lambda: False)
+        def phone_key(self,text=None,*,expected=None):
+            assert expected == 42
+            events.append(text or '<Enter>')
+            return True
+    app.typist = LiveSink()
+    events,history = [],[]
+    app.on_text = history.append
+    def transmit(data):
+        for i in range(0,len(data),640):
+            peer.writer.send(PCM,peer.sessions[-1].bytes+data[i:i+640])
+    try:
+        assert peer.messages[0]['continuous']
+        peer.writer.command('request_start',continuous=True)
+        eventually(lambda: app.state=='persistent')
+        assert next(m['continuous'] for m in peer.messages if m['op']=='start')
+        transmit(wire_pcm + bytes(32000*2))
+        eventually(lambda:len(history)==1,45)
+        assert app.recording and events==history and 'rebase' in events[0].lower(),events
+        transmit(wire_pcm)
+        peer.writer.command('request_enter',id=str(peer.sessions[-1]))
+        eventually(lambda:any(m['op']=='enter_result' for m in peer.messages),45)
+        reply=next(m for m in peer.messages if m['op']=='enter_result')
+        assert reply['ok'] and reply['id']==str(peer.sessions[-1]),reply
+        assert app.recording and len(events)==3 and events[2]=='<Enter>',events
+        assert events[1].startswith(' ') and 'rebase' in events[1].lower(),events
+        transmit(wire_pcm)
+        peer.writer.command('request_stop')
+        eventually(lambda: not app.recording and not app.pending,45)
+        assert len(history)==3 and len(events)==4 and events[3]==history[2],events
+        assert 'rebase' in history[2].lower() and not peer.errors,events
+        result['continuous_pause_enter_and_stop']=events
+    finally: app.quit(); peer.close()
+
 print(json.dumps(result))
