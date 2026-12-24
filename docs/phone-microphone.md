@@ -92,9 +92,43 @@ It triggers a short mint highlight and a 650 ms return to the saved palette.
 Idle on its own never confirms success. Starting again cancels the fade. With
 reduced motion enabled, the meter switches directly to the current state.
 
+## Continuous input
+
+With Windows 1.9.0, focus the destination field before speaking. Choose the
+switch on the device where you start the session. Both switches default off.
+Changing a preference affects the next recording.
+
+- **Mic or Lab 0.5.0 and the browser**. Connect, turn on **Continuous input**
+  above **Record**, then tap **Record**. Android remembers this choice.
+  Check it again when joining through a fresh browser QR code.
+- **Windows**. Open **Settings → Listening**, enable **Continuous input**,
+  return to the destination and double-tap Ctrl+Win. The tray recording
+  command also works. A PC-started session uses this setting even when
+  a phone is the selected microphone. Hold-to-talk, Hub commands and
+  Promptify replies still finish as a single take.
+
+Pause for roughly 1.5 seconds. Murmur detects the break in speech on the PC,
+transcribes the passage locally and pastes it when ready. Continue speaking
+while processing. Each passage gets its own history entry when history is
+enabled. A new passage in the same window gets a separating space.
+For extended sessions the microphone remains open until you stop or the
+connection ends. The phone can pass 30 minutes as it releases processed
+audio. A backlog of 30 minutes of unprocessed phone audio cancels the take.
+
+**Enter** stays beside **Stop**. Tapping it finishes pending words before
+sending one Enter. Nothing submits automatically. Keep the same PC field
+focused until the key is confirmed. A window change, held modifier, failed
+paste or a wait over 15 seconds can prevent delivery. Check the destination
+before retrying. A window check cannot distinguish fields in the same window.
+When focus moves during recognition, look in History for the skipped text.
+
+Tap **Stop** or press Ctrl+Win to finish the remaining words. Stopping or
+disconnecting cancels a waiting Enter. Losing the link discards unfinished
+audio. Previously pasted passages stay in place.
+
 ## Manual Enter and History
 
-Windows 1.8.0 supports these controls in Mic, Lab and the browser. Focus the
+With Continuous input off, these controls work in Mic, Lab and the browser. Focus the
 intended PC field before using them. The circular return arrow presses **Enter**
 once between takes. As recording starts, the arrow fades and its circle
 slides into **Stop & transcribe**. The entire row stops recording immediately,

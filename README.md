@@ -38,7 +38,12 @@ a dropped link or desktop restart. Each retries independently. Automatic
 connections keep history private. Lab and browser sessions connect manually.
 
 Tap the return arrow to send Enter to the focused PC app between takes.
-During recording, **Stop & transcribe** fills the entire control row.
+For ordinary recordings, **Stop & transcribe** fills the entire control row.
+For longer sessions, turn on [Continuous input](docs/phone-microphone.md#continuous-input)
+above Record. Pause for about 1.5 seconds to paste a passage and keep listening.
+Enter stays beside Stop. It only sends a key when tapped. For sessions started
+on Windows, use **Settings → Listening → Continuous input** and double-tap
+Ctrl+Win to start.
 Enable **Share transcription history** before connecting
 to browse previous takes. Tap once to paste or double-tap to read.
 
