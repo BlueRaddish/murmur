@@ -4,7 +4,28 @@ import queue
 import threading
 import time
 import uuid
+from continuous_input import DEFAULT_PHRASE
 from phone_protocol import CONTROL,PCM,RATE,VERSION,Writer,control,read_frame
+
+def listening_settings(cfg, *, desktop=False):
+    """Copy only listening preferences. Never pass a desktop config to the wire."""
+    if not isinstance(cfg, dict):
+        return None
+    if not desktop and cfg.keys() != {'continuous_input', 'voice_enter_enabled', 'voice_enter_phrase'}:
+        return None
+    continuous = cfg.get('continuous_input', False)
+    enabled = cfg.get('voice_enter_enabled', False)
+    phrase = cfg.get('voice_enter_phrase', DEFAULT_PHRASE)
+    if not desktop and (type(continuous) is not bool or type(enabled) is not bool):
+        return None
+    phrase = ' '.join(phrase.split()) if isinstance(phrase, str) else ''
+    if len(phrase) > 80 or not any(c.isalnum() for c in phrase):
+        if not desktop:
+            return None
+        enabled, phrase = False, DEFAULT_PHRASE
+    return dict(continuous_input=continuous is True, voice_enter_enabled=enabled is True,
+                voice_enter_phrase=phrase)
+
 
 class Companion:
     def __init__(self):
@@ -27,6 +48,10 @@ class Companion:
         self.lab = self.share_history = False
         self.library = queue.Queue(maxsize=3)
         self.palette = None
+        self.device_name = 'Phone'
+        self.listening_defaults = dict
+        self.listening = None
+        self.sync_listening = False
 
     def set_palette(self,record,busy,haze):
         """Refresh connected clients without adding any new protocol commands."""
@@ -73,8 +98,11 @@ class Companion:
                     raise EOFError('Connection cancelled')
                 self.writer = Writer(stream)
                 self.share_history = lab or share_history
+                self.sync_listening = hello.get('listening') is True
+                defaults = listening_settings(self.listening_defaults(), desktop=True) if self.sync_listening else None
                 self.writer.command('hello_ack',version=VERSION,enter=self.on_enter is not None,continuous=True,
                                     history=self.share_history,paste=self.share_history,
+                                    **({'listening': defaults} if defaults else {}),
                                     **({'palette':self.palette} if self.palette else {}))
                 self.lab = lab
                 self.connected = True
@@ -138,6 +166,17 @@ class Companion:
                             self.started.set()
                             self.ended.set()
                             threading.Thread(target=self.on_lost,daemon=True).start()
+                elif op == 'listening' and self.sync_listening:
+                    with self.lock:
+                        if generation != self.generation or not self.connected:
+                            return
+                        settings = listening_settings(msg.get('settings'))
+                        ok = settings is not None and self.session is None
+                        if ok:
+                            self.listening = settings
+                        current = self.listening or listening_settings(self.listening_defaults(), desktop=True)
+                        writer = self.writer
+                    writer.command('listening_ack', ok=ok, settings=current)
                 elif op == 'request_enter' and self.on_enter is not None:
                     # Never queue a key for a later connection or a different take.
                     with self.lock:
@@ -222,6 +261,8 @@ class Companion:
                 raise RuntimeError('Connect your phone in Devices → External connections first')
             if self.session is not None:
                 raise RuntimeError('The previous phone recording is still finishing')
+            if self.sync_listening and self.listening is None:
+                raise RuntimeError('Waiting for listening settings from the phone')
             self.session = uuid.uuid4()
             self.on_audio = on_audio
             self.error = None
@@ -287,6 +328,8 @@ class Companion:
         with self.lock:
             self.generation += 1
             self.connected = self.lab = self.share_history = False
+            self.sync_listening = False
+            self.listening = None
             self.library = queue.Queue(maxsize=3)
             stream,self.stream = self.stream,None
             self.writer = None
