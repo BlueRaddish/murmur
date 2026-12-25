@@ -86,20 +86,28 @@ p { color:var(--muted); margin:10px auto 0; max-width:330px; line-height:1.45; t
 #messages>* { grid-area:1 / 1; margin:0 }
 #enterFeedback { font-size:.92rem; color:var(--ink) }
 #enterFeedback:empty { display:none }
-#continuous {
-  background:none; color:var(--ink); min-height:44px; padding:0 8px; margin:8px auto 4px;
+#listeningBar {
+  display:flex; align-items:center; justify-content:center; gap:4px; margin:8px auto 4px;
+}
+#listeningButton {
+  min-height:44px; width:44px; padding:0; background:none; color:var(--muted);
+}
+#listeningButton:disabled { opacity:.5 }
+#listeningButton.active { color:var(--accent) }
+button[role=switch] {
+  background:none; color:var(--ink); min-height:44px; padding:0 8px;
   font-size:.94rem; font-weight:540;
 }
 #continuous:disabled { opacity:1 }
 #continuous:focus-visible { outline-offset:0 }
-#continuous::after {
-  content:""; box-sizing:border-box; width:40px; height:24px;
+button[role=switch]::after {
+  content:""; box-sizing:border-box; flex:none; width:40px; height:24px;
   border-radius:20px; background:var(--muted) radial-gradient(circle at 12px 50%,var(--bg) 8.5px,transparent 9.5px);
 }
-#continuous[aria-checked=true]::after {
+button[role=switch][aria-checked=true]::after {
   background:var(--accent) radial-gradient(circle at 28px 50%,var(--solid) 8.5px,transparent 9.5px);
 }
-#continuous:not([hidden]) + #controls { margin-top:0 }
+#listeningBar:not([hidden]) + #controls { margin-top:0 }
 #controls {
   --size:60px;
   position:relative; display:flex; align-items:center; gap:12px;
@@ -163,6 +171,21 @@ dialog p { margin:14px 0 0; font-size:.94rem }
 #host { overflow-wrap:anywhere; display:block; margin-top:16px }
 #badge { color:var(--accent); font-size:.94rem }
 #leave { width:100%; margin:24px auto 0; background:#ff958a19; color:var(--warm); min-height:52px }
+#listening { margin-bottom:calc(12px + env(safe-area-inset-bottom)); max-height:88dvh; overflow:auto }
+#listening button[role=switch] {
+  justify-content:space-between; text-align:left; width:100%; padding:0;
+  margin-top:12px; font-size:1.02rem; font-weight:600;
+}
+#listening p { margin:0; line-height:1.4; font-size:.92rem }
+#listening label { display:block; margin-top:18px; color:var(--muted); font-size:.9rem }
+#phrase {
+  font:inherit; font-size:1rem; width:100%; margin:6px 0 0; padding:12px 14px;
+  background:var(--bg); color:var(--ink); border:1px solid transparent; border-radius:12px;
+}
+#phrase:focus { outline:2px solid var(--accent) }
+#listening #settingsError { color:var(--warm); margin-top:10px }
+#settingsError:empty { display:none }
+#applyListening { margin-top:20px; min-height:50px; width:100% }
 #library {
   width:min(calc(100% - 16px),470px); padding:18px 16px 8px; overflow:hidden;
   height:86vh; height:86dvh; max-height:calc(100dvh - env(safe-area-inset-top) - 32px);
@@ -198,7 +221,7 @@ dialog p { margin:14px 0 0; font-size:.94rem }
   #art { height:calc(42px + env(safe-area-inset-bottom)) }
   #clock { font-size:2.25rem }
   #controls { --size:48px; margin-top:14px }
-  #continuous { margin-block:0 }
+  #listeningBar { margin-block:0 }
   p { margin-top:5px; font-size:.92rem; max-width:390px }
 }
 </style>
@@ -237,7 +260,14 @@ dialog p { margin:14px 0 0; font-size:.94rem }
       <p id="hint" role="status">Your PC can start and stop recording while this page is open.</p>
       <span id="enterFeedback" role="status"></span>
     </div>
-    <button id="continuous" role="switch" aria-checked="false" hidden>Continuous input</button>
+    <div id="listeningBar" hidden>
+      <button id="continuous" role="switch" aria-checked="false" hidden>Continuous input</button>
+      <button id="listeningButton" hidden aria-label="Listening settings" aria-haspopup="dialog" aria-controls="listening">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+        </svg>
+      </button>
+    </div>
     <div id="controls">
     <button id="action">
       <svg id="linkIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3M8.5 15.5l7-7"/></svg>
@@ -260,6 +290,24 @@ dialog p { margin:14px 0 0; font-size:.94rem }
     <g id="bars" fill="url(#ramp)"></g>
   </svg>
 </main>
+<dialog id="listening" aria-labelledby="listeningTitle">
+  <div class="sheetHead">
+    <h2 id="listeningTitle">Listening settings</h2>
+    <button id="closeListening" class="round" autofocus aria-label="Close settings">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 12 12M4 16 16 4"/></svg>
+    </button>
+  </div>
+  <form id="listeningForm">
+    <button type="button" id="continuousSetting" role="switch" aria-checked="false" aria-describedby="pauseHelp">Continuous input</button>
+    <p id="pauseHelp">Pause for 1.5 seconds to paste on your PC while the mic stays on.</p>
+    <button type="button" id="voiceEnter" role="switch" aria-checked="false" aria-describedby="voiceHelp">Voice Enter</button>
+    <p id="voiceHelp">In continuous input, say the phrase on its own to press Enter. This can send a message.</p>
+    <label for="phrase">Enter phrase</label>
+    <input id="phrase" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="settingsError">
+    <p id="settingsError" role="alert"></p>
+    <button id="applyListening" type="submit">Apply</button>
+  </form>
+</dialog>
 <dialog id="device" aria-labelledby="deviceHeading">
   <div class="sheetHead">
     <h2 id="deviceHeading">Your computer</h2>

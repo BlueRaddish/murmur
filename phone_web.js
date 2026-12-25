@@ -7,16 +7,118 @@ const sheet=el('device'), label=el('label'), reduceMotion=matchMedia('(prefers-r
 const enter=el('enter'),mode=el('continuous'),modeKey='murmur.mic.continuous';
 let canEnter=false,enterPending=false,enterTimer,enterSession;
 let canContinuous=false,preferContinuous=false,continuousTake=false;
-try{preferContinuous=localStorage.getItem(modeKey)==='on'}catch{}
+const listening=el('listening'),settingsButton=el('listeningButton'),form=el('listeningForm');
+const phrase=el('phrase'),settingsError=el('settingsError'),voiceKey='murmur.mic.voiceEnter';
+const continuousSwitch=el('continuousSetting'),voiceSwitch=el('voiceEnter');
+let applied=null,pendingSettings=null,settingsTimer;
+function stored(key){
+  try{return localStorage.getItem(key)}catch{return null}
+}
+function validPhrase(value){
+  return typeof value==='string' && [...value].length<=80 && /[\p{L}\p{N}]/u.test(value);
+}
+function validSettings(value){
+  return typeof value?.continuous_input==='boolean' && typeof value.voice_enter_enabled==='boolean' &&
+         validPhrase(value.voice_enter_phrase);
+}
+function syncSettings(settings,source){
+  if(pendingSettings || current || busy || !pcIdle)return;
+  pendingSettings=source;
+  action.disabled=true;
+  for(const field of form.elements)field.disabled=true;
+  el('applyListening').textContent='Applying…';
+  controls();
+  settingsTimer=setTimeout(()=>closeLink('Could not confirm listening settings.'),8000);
+  command('listening',{settings});
+}
+function initialSettings(defaults){
+  const saved=stored(modeKey);
+  preferContinuous=saved==='on';
+  if(!canContinuous || !validSettings(defaults))return;
+  const settings={...defaults};
+  if(saved==='on' || saved==='off')settings.continuous_input=preferContinuous;
+  try{
+    const voice=JSON.parse(stored(voiceKey));
+    if(typeof voice?.enabled==='boolean' && validPhrase(voice.phrase)){
+      settings.voice_enter_enabled=voice.enabled;
+      settings.voice_enter_phrase=voice.phrase;
+    }
+  }catch{}
+  syncSettings(settings,'initial');
+}
+function confirmedSettings({ok,settings}){
+  if(!pendingSettings)return;
+  if(!validSettings(settings)){closeLink('Invalid listening settings.');return}
+  clearTimeout(settingsTimer);
+  const source=pendingSettings;
+  pendingSettings=null;
+  applied=settings;
+  preferContinuous=settings.continuous_input;
+  for(const field of form.elements)field.disabled=false;
+  el('applyListening').textContent='Apply';
+  if(ok===true){
+    if(source!=='initial'){
+      try{
+        localStorage.setItem(modeKey,preferContinuous?'on':'off');
+        if(source==='sheet')localStorage.setItem(voiceKey,JSON.stringify({
+          enabled:settings.voice_enter_enabled,phrase:settings.voice_enter_phrase
+        }));
+      }catch{}
+    }
+  }
+  if(!current && !busy)ready();
+  if(ok===true && listening.open)listening.close();
+  if(ok!==true){
+    if(listening.open)settingsError.textContent='Your PC declined the change. Try again when idle.';
+    else enterMessage('Settings unchanged. Check your PC.');
+  }
+}
 mode.onclick=()=>{
-  if(mode.disabled || mode.hidden)return;
+  if(mode.disabled || mode.hidden || pendingSettings)return;
+  if(applied){syncSettings({...applied,continuous_input:!preferContinuous},'quick');return}
   preferContinuous=!preferContinuous;
   try{localStorage.setItem(modeKey,preferContinuous?'on':'off')}catch{}
   ready();
 };
+settingsButton.onclick=()=>{
+  if(!applied || settingsButton.disabled)return;
+  continuousSwitch.setAttribute('aria-checked',String(preferContinuous));
+  voiceSwitch.setAttribute('aria-checked',String(applied.voice_enter_enabled));
+  phrase.value=applied.voice_enter_phrase;
+  phrase.removeAttribute('aria-invalid');
+  settingsError.textContent='';
+  listening.showModal();
+};
+el('closeListening').onclick=()=>listening.close();
+for(const control of [voiceSwitch,continuousSwitch]){
+  control.onclick=()=>control.setAttribute('aria-checked',String(control.getAttribute('aria-checked')!=='true'));
+}
+form.onsubmit=e=>{
+  e.preventDefault();
+  const value=phrase.value.trim().replace(/\s+/g,' ');
+  if(!validPhrase(value)){
+    phrase.setAttribute('aria-invalid','true');
+    settingsError.textContent='Use up to 80 characters, including a letter or number.';
+    phrase.focus();
+    return;
+  }
+  settingsError.textContent='';
+  phrase.removeAttribute('aria-invalid');
+  syncSettings({
+    continuous_input:continuousSwitch.getAttribute('aria-checked')==='true',
+    voice_enter_enabled:voiceSwitch.getAttribute('aria-checked')==='true',
+    voice_enter_phrase:value
+  },'sheet');
+};
 function controls(){
-  mode.hidden=!linked || !canContinuous;
-  mode.disabled=!!current || busy || action.disabled;
+  mode.hidden=el('listeningBar').hidden=!linked || !canContinuous || pendingSettings==='initial';
+  const locked=!!current || busy || !pcIdle;
+  mode.disabled=locked || (action.disabled && pendingSettings!=='quick');
+  mode.setAttribute('aria-disabled',String(locked || action.disabled));
+  settingsButton.hidden=!applied;
+  settingsButton.disabled=locked || action.disabled;
+  settingsButton.classList.toggle('active',!!applied?.voice_enter_enabled);
+  if(listening.open && (!linked || busy || current || !pcIdle))listening.close();
   mode.setAttribute('aria-checked',String(current?continuousTake:preferContinuous));
   const merged=!!current && !continuousTake;
   enter.hidden=!linked || !canEnter;
@@ -402,7 +504,7 @@ function show(title,hint,text,live=false,success=false){
   el('clock').hidden=!live || continuousTake;
   heading.textContent=title;el('hint').textContent=hint;
   el('badge').textContent=live?'Connected · Recording':linked?'Connected · Mic off':'Mic off';
-  action.disabled=!text;label.textContent=text || 'Please wait…';
+  action.disabled=!text || (!!pendingSettings && !current);label.textContent=text || 'Please wait…';
   if(!enterPending)enterMessage();
   controls();
   leave.hidden=!linked;
@@ -417,7 +519,8 @@ function show(title,hint,text,live=false,success=false){
   }
 }
 function ready(hint,success=false){
-  hint??=canContinuous && preferContinuous?'Pause to paste on your PC.':'Tap Record or hold Ctrl + Win on your PC.';
+  const pauseHint=applied?.voice_enter_enabled?'Pause to paste. Voice Enter is on.':'Pause to paste on your PC.';
+  hint??=canContinuous && preferContinuous?pauseHint:'Tap Record or hold Ctrl + Win on your PC.';
   busy=false;
   show('Ready to record',hint,'Record',false,success);
 }
@@ -442,6 +545,7 @@ function closeLink(reason){
   if(sheet.open)sheet.close();
   finished=true;linked=false;busy=false;awaitingResult=false;clearTimeout(watchdog);release();
   canEnter=false;enterPending=false;
+  clearTimeout(settingsTimer);pendingSettings=applied=null;
   canBrowse=canPaste=pcIdle=false;
   cancelAnimationFrame(settleFrame);settleFrame=null;
   if(ws)ws.close();if(ctx)ctx.close().catch(()=>{});
@@ -497,7 +601,8 @@ async function start(id,continuous){
     };
     source.connect(node);node.connect(ctx.destination);
     started=performance.now();command('started',{id});
-    if(continuousTake)show('Listening','Pause to paste. Keep this page open.','Stop',true);
+    if(continuousTake)show('Listening',applied?.voice_enter_enabled?
+      'Voice Enter is on. Keep this page open.':'Pause to paste. Keep this page open.','Stop',true);
     else show('Recording','Keep this page open while you dictate.','Stop & transcribe',true);
     meter(id);
     if(continuousTake)return;
@@ -522,8 +627,11 @@ function receive(e){
   if(m.op==='ping')command('pong');
   else if(m.op==='hello_ack'){
     linked=pcIdle=true;canEnter=m.enter===true;canContinuous=m.continuous===true;
-    canBrowse=m.history===true;canPaste=m.paste===true;ready();
+    canBrowse=m.history===true;canPaste=m.paste===true;
+    initialSettings(m.listening);
+    ready();
   }
+  else if(m.op==='listening_ack')confirmedSettings(m);
   else if(m.op==='library')historyReply(m);
   else if(m.op==='enter_result' && enterPending && (!m.id || m.id===enterSession)){
     enterPending=false;
@@ -557,7 +665,7 @@ function connect(){
     ctx=new AudioContext();ctx.resume().catch(()=>{});
     ws=new WebSocket('wss://'+location.host+'/audio');ws.binaryType='arraybuffer';
     listen();
-    ws.onopen=()=>{ws.send(token);command('hello',{version:1,rate:16000,format:'s16le-mono'})};
+    ws.onopen=()=>{ws.send(token);command('hello',{version:1,rate:16000,format:'s16le-mono',listening:true})};
     ws.onmessage=e=>{try{receive(e)}catch{closeLink('Unexpected PC response.')}};
     ws.onclose=()=>closeLink('The link closed or expired.');
   }catch{closeLink('Could not start audio.')}
