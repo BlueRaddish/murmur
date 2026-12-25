@@ -35,6 +35,9 @@ public class MicService extends Service {
     volatile BluetoothSocket peer;
     volatile Wire wire;
     volatile long lastPc;
+    volatile Listening applied;
+    volatile boolean syncFailed;
+    volatile int syncPending;
     volatile AudioRecord audio;
     volatile String takeId;
     volatile Thread captureThread;
@@ -94,8 +97,8 @@ public class MicService extends Service {
                 try {
                     Wire channel=new Wire(socket.getInputStream(),socket.getOutputStream()); wire=channel;
                     lastPc=SystemClock.elapsedRealtime();
-                    if(BuildConfig.LAB) channel.command("hello","version",1,"rate",16000,"format","s16le-mono","lab",true);
-                    else channel.command("hello","version",1,"rate",16000,"format","s16le-mono");
+                    channel.command("hello","version",1,"rate",16000,"format","s16le-mono",
+                            "lab",BuildConfig.LAB,"listening",true);
                     Wire.Frame hello=channel.read();
                     if(hello.kind!=Wire.CONTROL) throw new Exception("Invalid PC handshake");
                     JSONObject response=new JSONObject(new String(hello.data,StandardCharsets.UTF_8));
@@ -107,7 +110,9 @@ public class MicService extends Service {
                     historyShared=response.optBoolean("history",BuildConfig.LAB);
                     canPaste=historyShared && response.optBoolean("paste");
                     palette=PhonePalette.read(response,PhonePalette.DEFAULT);
-                    transcribing=false; completedAt=0; linked=true; problem=""; update("Connected — phone microphone is off");
+                    transcribing=false; completedAt=0; problem="";
+                    openListening(channel,response,Listening.preferences(this));
+                    update("Connected — phone microphone is off");
                     while(running && peer==socket) {
                         Wire.Frame frame=channel.read();
                         if(frame.kind!=Wire.CONTROL) throw new Exception("Unexpected PC audio packet");
@@ -116,6 +121,7 @@ public class MicService extends Service {
                         String op=message.getString("op");
                         palette=PhonePalette.read(message,palette);
                         if("ping".equals(op)) channel.command("pong");
+                        else if("listening_ack".equals(op)) receiveListening(channel,message);
                         else if("enter_result".equals(op) && canEnter) receiveEnter(message);
                         else if(historyShared && "library".equals(op)) receiveLibrary(channel,message);
                         else if("start".equals(op)) startCapture(channel,message.getString("id"),canContinuous && message.optBoolean("continuous"));
@@ -140,7 +146,10 @@ public class MicService extends Service {
                 } catch(Exception error) {
                     if(running) { problem=recording?"Connection lost. Recording cancelled. Reconnect from your PC.":"Link closed. Reconnect from Murmur on your PC."; }
                 } finally {
-                    linked=false; historyShared=canPaste=canEnter=canContinuous=enterPending=false; wire=null; clearLibrary(); stopCapture();
+                    synchronized(gate) {
+                        linked=false; wire=null; applied=null; syncPending=0; syncFailed=false;
+                    }
+                    historyShared=canPaste=canEnter=canContinuous=enterPending=false; clearLibrary(); stopCapture();
                     Thread finishing=captureThread;
                     if(finishing!=null) try { finishing.join(2000); } catch(InterruptedException ignored) { Thread.currentThread().interrupt(); }
                     try { socket.close(); } catch(Exception ignored) {}
@@ -152,6 +161,46 @@ public class MicService extends Service {
             stopSelf();
         }
     }
+    void openListening(Wire channel,JSONObject hello,SharedPreferences prefs) {
+        synchronized(gate) {
+            if(!running || channel!=wire) return;
+            applied=Listening.parse(hello.optJSONObject("listening"));
+            syncFailed=false;
+            syncPending=0;
+            linked=true;
+            syncListening(prefs);
+        }
+    }
+
+    void syncListening(SharedPreferences prefs) {
+        synchronized(gate) {
+            Wire channel=wire;
+            if(!running || !linked || channel==null || applied==null || recording || transcribing) return;
+            Listening choice=applied.withOverrides(prefs);
+            syncPending++;
+            try {
+                // The same queue carries Record so an edit cannot arrive after its take.
+                actions.execute(()->{
+                    if(channel!=wire || !running || !linked) return;
+                    try { channel.command("listening","settings",choice.json()); }
+                    catch(Exception e) {
+                        if(channel==wire) try { channel.input.close(); } catch(Exception ignored) {}
+                    }
+                });
+            } catch(RejectedExecutionException stopped) { syncFailed=true; syncPending--; }
+        }
+    }
+
+    void receiveListening(Wire channel,JSONObject ack) {
+        synchronized(gate) {
+            if(!linked || channel!=wire || syncPending==0) return;
+            Listening current=Listening.parse(ack.optJSONObject("settings"));
+            if(current!=null) applied=current;
+            syncFailed=current==null || !Boolean.TRUE.equals(ack.opt("ok"));
+            syncPending--;
+        }
+    }
+
     // A single pending query, scoped to the authenticated socket. Never keep a
     // reference to the Activity or hand a response to a replacement connection.
     static Wire libraryLink() {
