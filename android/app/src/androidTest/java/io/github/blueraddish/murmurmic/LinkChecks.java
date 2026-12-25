@@ -120,6 +120,99 @@ public class LinkChecks extends Instrumentation {
         }
     }
 
+    private void listeningSettings(MainActivity screen,MicService service,Wire channel,ByteArrayOutputStream bytes) throws Exception {
+        SharedPreferences prefs=screen.getPreferences(0);
+        prefs.edit().remove("continuous").remove(Listening.VOICE).remove(Listening.PHRASE).apply();
+        String full=new String(new char[80]).replace('\0','a');
+        require(Listening.valid(full) && !Listening.valid(full+"a") && !Listening.valid("..."),"Phrase boundaries");
+        require(Listening.parse(Listening.DEFAULT.json().put(Listening.VOICE,"true"))==null,"Invalid voice flag accepted");
+        prefs.edit().putBoolean(Listening.VOICE,true).apply();
+        require(!Listening.DEFAULT.withOverrides(prefs).voice,"Partial preference armed Voice Enter");
+        prefs.edit().remove(Listening.VOICE).apply();
+        Listening desktop=new Listening(true,false,"violet moon");
+        JSONObject hello=new JSONObject().put("listening",desktop.json());
+        MicService.canEnter=MicService.canContinuous=true;
+        service.openListening(channel,hello,prefs);
+        JSONObject first=outgoing(channel,bytes);
+        require(first.getString("op").equals("listening") &&
+                first.getJSONObject("settings").toString().equals(desktop.json().toString()),"Did not inherit PC settings");
+        JSONObject ack=new JSONObject().put("ok",true).put("settings",desktop.json());
+        service.receiveListening(channel,ack);
+        runOnMainSync(()->{
+            screen.render();
+            require(screen.mode.isChecked(),"Missing PC default in quick switch");
+            screen.mode.performClick();
+        });
+        JSONObject quick=outgoing(channel,bytes).getJSONObject("settings");
+        require(!quick.getBoolean(Listening.CONTINUOUS) && quick.getString(Listening.PHRASE).equals(desktop.phrase),
+                "Quick control overwrote inherited phrase");
+        service.receiveListening(channel,ack.put("settings",quick));
+        require(!Listening.preferences(screen).getBoolean("continuous",true),"Existing activity preference lost");
+        MicService.linked=false;
+        runOnMainSync(()->{
+            screen.render();
+            screen.settings.performClick();
+            ListeningSheet sheet=(ListeningSheet)screen.picker;
+            require(!sheet.voice.isChecked() && sheet.phrase.getText().toString().equals("green radish"),"Offline default");
+            sheet.continuous.setChecked(true);
+            sheet.voice.setChecked(true);
+            sheet.phrase.setText("...");
+            sheet.save.performClick();
+            require(sheet.isShowing() && !sheet.voice.isChecked() && !prefs.contains(Listening.VOICE),"Invalid save armed Voice Enter");
+            sheet.phrase.setText("  Green    leaf ");
+            sheet.voice.setChecked(true);
+            sheet.save.performClick();
+        });
+        require(prefs.getBoolean(Listening.VOICE,false) && "Green leaf".equals(prefs.getString(Listening.PHRASE,"")),"Offline save");
+        service.openListening(channel,hello,prefs);
+        JSONObject update=outgoing(channel,bytes).getJSONObject("settings");
+        require(update.getBoolean(Listening.CONTINUOUS) && update.getBoolean(Listening.VOICE)
+                && update.getString(Listening.PHRASE).equals("Green leaf"),"Phone did not override PC defaults");
+        service.receiveListening(channel,ack.put("ok",false));
+        runOnMainSync(()->{
+            screen.render();
+            require(!screen.primary.isEnabled() && screen.settings.isEnabled(),"Rejected sync must permit repair");
+            screen.settings.performClick();
+            ListeningSheet sheet=(ListeningSheet)screen.picker;
+            sheet.save.performClick();
+        });
+        require(outgoing(channel,bytes).getJSONObject("settings").toString().equals(update.toString()),"Retry changed settings");
+        service.receiveListening(channel,ack.put("ok",true).put("settings",update));
+        runOnMainSync(()->{
+            screen.render();
+            require(screen.primary.isEnabled(),"Record still blocked after recovery");
+            screen.settings.performClick();
+            ListeningSheet sheet=(ListeningSheet)screen.picker;
+            sheet.phrase.setText("green radish");
+        });
+        preview("listening-settings");
+        runOnMainSync(()->((ListeningSheet)screen.picker).save.performClick());
+        JSONObject edited=outgoing(channel,bytes).getJSONObject("settings");
+        require(edited.getString(Listening.PHRASE).equals("green radish"),"Connected edit did not sync");
+        service.receiveListening(channel,ack.put("settings",edited));
+        runOnMainSync(screen::render);
+        preview("listening-enabled");
+        runOnMainSync(()->{
+            screen.mode.performClick();
+            require(!screen.primary.isEnabled(),"Recording available during sync");
+        });
+        JSONObject off=outgoing(channel,bytes).getJSONObject("settings");
+        runOnMainSync(screen.mode::performClick);
+        JSONObject on=outgoing(channel,bytes).getJSONObject("settings");
+        require(!off.getBoolean(Listening.CONTINUOUS) && on.getBoolean(Listening.CONTINUOUS),"Edit order");
+        service.receiveListening(channel,ack.put("settings",off));
+        runOnMainSync(()->{
+            screen.render();
+            require(screen.mode.isChecked() && !screen.primary.isEnabled(),"Stale confirmation lost the latest edit");
+        });
+        service.receiveListening(channel,ack.put("settings",on));
+        service.openListening(channel,new JSONObject(),prefs);
+        service.actions.submit(()->{}).get();
+        require(bytes.size()==0 && service.applied==null,"Unsupported PC got settings");
+        MicService.linked=false;
+        prefs.edit().remove("continuous").remove(Listening.VOICE).remove(Listening.PHRASE).apply();
+    }
+
     private void continuousInput(MainActivity screen,MicService service,Wire channel,ByteArrayOutputStream bytes) throws Exception {
         String id=UUID.randomUUID().toString();
         try {
@@ -152,7 +245,7 @@ public class LinkChecks extends Instrumentation {
                 screen.render();
                 require(!screen.clock.isShown() && screen.clock.length()==0,"Listening exposed elapsed time");
                 require("Listening".contentEquals(screen.state.getText()),"Missing listening status");
-                require(screen.mode.isChecked() && !screen.mode.isEnabled(),"Mode changed during take");
+                require(screen.mode.isChecked() && !screen.mode.isEnabled() && !screen.settings.isEnabled(),"Settings active during take");
                 require(screen.enter.isEnabled() && screen.enter.isShown(),"Enter missing while listening");
             });
             waitForIdleSync();
@@ -219,6 +312,8 @@ public class LinkChecks extends Instrumentation {
                 fake.running=true;
                 MicService.instance=fake;
                 try {
+                    listeningSettings(screen,fake,fake.wire,controlFrames);
+                    result.putBoolean("listening_settings_and_sync",true);
                     continuousInput(screen,fake,fake.wire,controlFrames);
                     result.putBoolean("continuous_input_and_live_enter",true);
                     result.putBoolean("emulator_controls_only",true);
@@ -273,6 +368,8 @@ public class LinkChecks extends Instrumentation {
             result.putInt("emulated_microphone_samples",samples);
             result.putBoolean("actual_audio_record_stop_release",true);
             bytes.reset();
+            listeningSettings(screen,service,fixture,bytes);
+            result.putBoolean("listening_settings_and_sync",true);
             continuousInput(screen,service,fixture,bytes);
             result.putBoolean("continuous_input_and_live_enter",true);
             historyEnter(service,fixture,bytes);
