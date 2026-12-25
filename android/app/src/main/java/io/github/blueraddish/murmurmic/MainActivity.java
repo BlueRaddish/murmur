@@ -25,8 +25,7 @@ public class MainActivity extends Activity {
     Button primary;
     int actionGap;
     Switch mode;
-    boolean useContinuous;
-    ImageButton devices, history, themeButton, enter;
+    ImageButton devices, history, settings, themeButton, enter;
     RecorderRow actions;
     Dialog picker;
     SignalView signal;
@@ -97,9 +96,12 @@ public class MainActivity extends Activity {
         LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(margin,dp(10),margin,0);
         mark=new ImageView(this); mark.setImageResource(R.drawable.murmur_mark);
-        int logo=dp(compact?26:32);
+        int width=getResources().getConfiguration().screenWidthDp;
+        int gap=dp(width<380?4:8);
+        int logo=dp(width<380?26:32);
         header.addView(mark,logo,logo);
-        name=label(BuildConfig.LAB?"Murmur Lab":"Murmur Mic",compact?16:19,ink,true);
+        String variant=BuildConfig.LAB?"Lab":"Mic";
+        name=label(width<370?variant:"Murmur "+variant,compact?16:19,ink,true);
         name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); name.setPadding(dp(6),0,dp(6),0);
         name.setLetterSpacing(-.025f);
         name.setSingleLine(true);
@@ -109,11 +111,16 @@ public class MainActivity extends Activity {
         history=icon("History",R.drawable.ic_history);
         history.setOnClickListener(v->startActivity(new Intent(this,HistoryActivity.class)));
         header.addView(history,dp(48),dp(48));
-        header.addView(new Space(this),dp(8),1);
+        header.addView(new Space(this),gap,1);
+        settings=icon("Settings",R.drawable.ic_settings);
+        settings.setTooltipText("Listening settings");
+        settings.setOnClickListener(v->new ListeningSheet(this).open());
+        header.addView(settings,dp(48),dp(48));
+        header.addView(new Space(this),gap,1);
         devices=icon("Devices",R.drawable.ic_devices);
         devices.setOnClickListener(v->selectComputer());
         header.addView(devices,dp(48),dp(48));
-        header.addView(new Space(this),dp(8),1);
+        header.addView(new Space(this),gap,1);
         themeButton=icon("Switch to light mode",R.drawable.ic_sun);
         themeButton.setOnClickListener(v->{
             loadColors(theme.toggle(this));
@@ -155,7 +162,6 @@ public class MainActivity extends Activity {
         detail.setPadding(dp(2),dp(8),dp(2),0); controls.addView(detail,new LinearLayout.LayoutParams(-2,-2));
         error=label("",15,stop,false); error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         controls.addView(error,row(10));
-        useContinuous=getPreferences(0).getBoolean("continuous",false);
         mode=new Switch(this);
         mode.setText("Continuous input");
         mode.setTextSize(compact?14:15);
@@ -166,8 +172,8 @@ public class MainActivity extends Activity {
         mode.setVisibility(View.GONE);
         mode.setOnClickListener(v->{
             if(!MicService.recording && pendingUntil==0) {
-                useContinuous=mode.isChecked();
-                getPreferences(0).edit().putBoolean("continuous",useContinuous).apply();
+                getPreferences(0).edit().putBoolean("continuous",mode.isChecked()).apply();
+                syncListening();
             }
             render();
         });
@@ -226,12 +232,27 @@ public class MainActivity extends Activity {
         history.setColorFilter(ink);
         history.setBackground(ripple(paper,ink,48));
         enter.setBackground(ripple(Color.TRANSPARENT,ink,50));
+        settings.setColorFilter(ink);
+        settings.setBackground(ripple(paper,ink,48));
+        styleSwitch(mode);
+        signal.setLight(theme.light);
+        lastRender="";
+    }
+    void styleSwitch(Switch mode) {
         int[][] states={{android.R.attr.state_checked},{}};
         mode.setTextColor(ink);
         mode.setThumbTintList(new ColorStateList(states,new int[]{accent,muted}));
         mode.setTrackTintList(new ColorStateList(states,new int[]{theme.light?0xff9acdb8:0xff2f6855,
                 theme.light?0xffbdcad1:0xff3c4c54}));
-        signal.setLight(theme.light);
+    }
+    Listening preferences() {
+        MicService service=MicService.instance;
+        Listening pc=service!=null && MicService.linked?service.applied:null;
+        return (pc!=null?pc:Listening.DEFAULT).withOverrides(getPreferences(0));
+    }
+    void syncListening() {
+        MicService service=MicService.instance;
+        if(service!=null) service.syncListening(getPreferences(0));
         lastRender="";
     }
     boolean permitted() {
@@ -355,7 +376,7 @@ public class MainActivity extends Activity {
             if(!MicService.linked) disconnect();
             else if(pendingUntil==0) {
                 pendingStart=!MicService.recording; pendingUntil=SystemClock.elapsedRealtime()+6000;
-                service.request(pendingStart,useContinuous);
+                service.request(pendingStart,preferences().continuous);
             }
         } else if(!permitted()) {
             if(denied) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
@@ -383,7 +404,12 @@ public class MainActivity extends Activity {
         signal.sample(live,busy,colors,MicService.completedAt,linked && problem.isEmpty());
         boolean supported=linked && MicService.canContinuous;
         // The desktop may initiate a take in a different mode. Do not overwrite the phone preference.
-        boolean continuous=supported && (live?MicService.continuous:useContinuous);
+        MicService service=MicService.instance;
+        Listening pc=linked && service!=null?service.applied:null;
+        boolean syncing=pc!=null && service.syncPending>0;
+        boolean rejected=pc!=null && service.syncFailed && !syncing;
+        boolean continuous=supported && (live?MicService.continuous:
+                getPreferences(0).getBoolean("continuous",pc!=null && pc.continuous));
         if(live && !continuous) {
             long s=Math.max(0,now-MicService.startedAt)/1000;
             String elapsed=s<3600?String.format(Locale.ROOT,"%02d:%02d",s/60,s%60):
@@ -394,7 +420,7 @@ public class MainActivity extends Activity {
         boolean sent=linked && result>0 && now-result<650;
         boolean refused=linked && result<0 && now+result<3000;
         boolean showEnter=linked && MicService.canEnter && (!live || continuous);
-        String key=Arrays.asList(supported,continuous,showEnter,MicService.enterPending,sent,refused,active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
+        String key=Arrays.asList(supported,continuous,syncing,rejected,pc,showEnter,MicService.enterPending,sent,refused,active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
         lastRender=key;
         int hue=busy?colors.busy:colors.record;
@@ -407,6 +433,10 @@ public class MainActivity extends Activity {
             if(!live && status.startsWith("Transcribed")) hint="Transcribed on "+computer();
             if(continuous && !busy && !status.startsWith("Select"))
                 hint=live && MicService.enterPending?"Finishing before Enter…":"Pause to paste on your PC.";
+            if(continuous && pc!=null && pc.voice && !busy && !MicService.enterPending)
+                hint="Voice Enter is on. Say “"+pc.phrase+"” on its own.";
+            if(!live && !busy && syncing) hint="Syncing settings…";
+            if(!live && !busy && rejected) problem="PC settings unchanged. Open Settings to retry.";
             action=live?(continuous?"Stop":"Stop & transcribe"):"Record";
             glyph=live?R.drawable.ic_stop:R.drawable.ic_mic;
         } else if(active) {
@@ -430,7 +460,9 @@ public class MainActivity extends Activity {
             glyph=R.drawable.ic_devices;
         }
         boolean locked=live || pendingUntil!=0;
-        if(locked && picker!=null) picker.dismiss();
+        if((locked || busy) && picker!=null) picker.dismiss();
+        settings.setEnabled(!locked && !busy);
+        settings.setAlpha(locked || busy?.5f:1f);
         devices.setEnabled(!locked);
         devices.setColorFilter(live?muted:linked?tint:ink);
         devices.setBackground(ripple(linked&&!live?theme.soft:paper,ink,48));
@@ -462,7 +494,8 @@ public class MainActivity extends Activity {
         }
         detail.setCompoundDrawablesRelative(dot,null,null,null);
         error.setText(problem); error.setVisibility(problem.isEmpty()?View.GONE:View.VISIBLE);
-        primary.setEnabled(pendingUntil==0);
+        primary.setEnabled(pendingUntil==0 && (live || (!syncing && !rejected)));
+        primary.setAlpha(primary.isEnabled() || pendingUntil!=0?1f:.55f);
         primary.setText(pendingUntil==0?action:pendingStart?"Starting…":"Stopping…");
         int fg=0xff090d10;
         primary.setTextColor(fg);
