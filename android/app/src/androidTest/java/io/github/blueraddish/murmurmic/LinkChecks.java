@@ -150,6 +150,8 @@ public class LinkChecks extends Instrumentation {
                 for(int i=0;i<peaks.length;i++) peaks[i]=(float)(.48+.27*Math.cos(i*.64)+.17*Math.sin(i*2.4));
                 MicService.spectrum=peaks;
                 screen.render();
+                require(!screen.clock.isShown() && screen.clock.length()==0,"Listening exposed elapsed time");
+                require("Listening".contentEquals(screen.state.getText()),"Missing listening status");
                 require(screen.mode.isChecked() && !screen.mode.isEnabled(),"Mode changed during take");
                 require(screen.enter.isEnabled() && screen.enter.isShown(),"Enter missing while listening");
             });
@@ -182,6 +184,15 @@ public class LinkChecks extends Instrumentation {
                 MicService.recording=true;
                 screen.render();
                 require(!screen.enter.isEnabled() && !screen.mode.isChecked(),"Normal take exposed Enter");
+                require(screen.clock.isShown() && screen.clock.length()>0,"Regular recording lost its timer");
+                MicService.continuous=true;
+                screen.render();
+                require(!screen.clock.isShown() && screen.clock.length()==0,"Stale timer after mode change");
+                MicService.recording=MicService.continuous=false;
+                MicService.transcribing=true;
+                screen.render();
+                require(!screen.clock.isShown(),"Continuous stop revealed elapsed time");
+                MicService.transcribing=false;
                 MicService.recording=false;
                 screen.render();
                 require(screen.mode.isChecked(),"Desktop override erased preference");

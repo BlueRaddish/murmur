@@ -381,18 +381,18 @@ public class MainActivity extends Activity {
         boolean busy=linked && !live && problem.isEmpty() && MicService.transcribing;
         PhonePalette colors=linked?MicService.palette:PhonePalette.DEFAULT;
         signal.sample(live,busy,colors,MicService.completedAt,linked && problem.isEmpty());
-        if(live) {
+        boolean supported=linked && MicService.canContinuous;
+        // The desktop may initiate a take in a different mode. Do not overwrite the phone preference.
+        boolean continuous=supported && (live?MicService.continuous:useContinuous);
+        if(live && !continuous) {
             long s=Math.max(0,now-MicService.startedAt)/1000;
             String elapsed=s<3600?String.format(Locale.ROOT,"%02d:%02d",s/60,s%60):
                     String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,(s/60)%60,s%60);
             if(!elapsed.contentEquals(clock.getText())) clock.setText(elapsed);
-        }
+        } else if(!busy && clock.length()>0) clock.setText("");
         long result=MicService.enterResult;
         boolean sent=linked && result>0 && now-result<650;
         boolean refused=linked && result<0 && now+result<3000;
-        boolean supported=linked && MicService.canContinuous;
-        // The desktop may initiate a take in a different mode. Do not overwrite the phone preference.
-        boolean continuous=supported && (live?MicService.continuous:useContinuous);
         boolean showEnter=linked && MicService.canEnter && (!live || continuous);
         String key=Arrays.asList(supported,continuous,showEnter,MicService.enterPending,sent,refused,active,linked,live,colors.record,colors.busy,permitted(),denied,enabled,computers.size(),selected,status,busy,problem,pendingUntil).toString();
         if(key.equals(lastRender)) return;
@@ -435,8 +435,9 @@ public class MainActivity extends Activity {
         devices.setColorFilter(live?muted:linked?tint:ink);
         devices.setBackground(ripple(linked&&!live?theme.soft:paper,ink,48));
         history.setEnabled(!locked && !busy); history.setAlpha(locked || busy?.5f:1f);
-        clock.setVisibility(live || (busy && clock.length()>0)?View.VISIBLE:View.GONE);
-        state.setTextSize(live || busy?18:getResources().getConfiguration().screenWidthDp<340?23:27);
+        boolean timed=clock.length()>0;
+        clock.setVisibility(timed?View.VISIBLE:View.GONE);
+        state.setTextSize(timed?18:getResources().getConfiguration().screenWidthDp<340?23:27);
         state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
         detail.setText(refused?"Focus a PC text field and release modifier keys.":hint);
