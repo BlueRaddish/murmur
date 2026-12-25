@@ -128,7 +128,7 @@ python murmur.py
 ### The first five minutes
 
 1. Start murmur - a tiny glass stick appears at the bottom of the screen and pulses while the
-   model downloads (`base.en`, ~150 MB, first run only).
+   model downloads (English only · Balanced, ~150 MB, first run only).
 2. Click into any text field, hold **Ctrl+Win**, wait for the brief orange glow to change
    to the recording colour, say a sentence, let go. It types.
 3. Thinking out loud? **Double-tap Ctrl+Win** and it keeps recording until you press again.
@@ -179,8 +179,9 @@ classic); 1 is greedy and 1.6x faster. Decoding is one deterministic pass: Whisp
 ladder (re-decoding at rising temperatures whenever confidence dips) is off, because on an
 ordinary sentence it cost 20 s and kept a random sample. `"streaming": false` in
 `config.json` transcribes each take whole at release instead.
-`small.en` is noticeably more accurate on technical terms than the default `base.en`, at
-about twice the time per pass; switch in Settings if you prefer accuracy.
+If Murmur often misses technical terms, try **English only · Most accurate**
+under **Settings → Listening → Transcription model**. It takes longer than
+the default **English only · Balanced**. Restart Murmur after switching.
 
 ## RaddishHub input plugin
 
@@ -305,11 +306,17 @@ restart), or `%APPDATA%\murmur\config.json`; command-line flags override for one
 --console                                             no tray/pill, log to the terminal
 ```
 
-`base.en` (the default) is the middle ground: quick on a CPU and fine for everyday
-sentences. `tiny.en` is near-instant but sloppy; `small.en` is noticeably more accurate on
-technical terms and still ~1-2 s for a sentence on a laptop CPU. Multilingual dictation: use a
-model without `.en` (`tiny`, `base`, `small`). Nothing bigger is offered: the biggest model
-murmur will load is ~480 MB, so the app never turns into a multi-gigabyte install.
+Use **English only** if you dictate in English. Choose **Multilingual** for other
+languages and leave Language blank for automatic detection. The command line
+and config file use the IDs below.
+
+| Settings choice | Good for | English only | Multilingual |
+| --- | --- | --- | --- |
+| Fastest | Quick drafts when you can correct mistakes | `tiny.en` | `tiny` |
+| Balanced | Everyday dictation at a moderate speed | `base.en` (default) | `base` |
+| Most accurate | Names and technical terms when you can wait longer | `small.en` | `small` |
+
+The largest model is about 480 MB. Results vary with your voice and hardware.
 
 ## vocab.txt
 
