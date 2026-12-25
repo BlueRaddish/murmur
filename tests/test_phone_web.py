@@ -46,6 +46,8 @@ def check(engine,folder,output,light=False):
     name=engine.name+('-light' if light else '')
     stream=BrowserStream(folder)
     phone=Companion()
+    defaults=dict(continuous_input=light,voice_enter_enabled=False,voice_enter_phrase='green radish')
+    phone.listening_defaults=lambda:defaults
     enters=[]
     release_enter=threading.Event()
     live_enter=Future()
@@ -193,6 +195,11 @@ def check(engine,folder,output,light=False):
         assert mode.is_hidden()
         assert history_button.is_hidden()
         assert enter.is_hidden()
+        if light:
+            page.evaluate('''() => {
+              localStorage.setItem('murmur.mic.continuous','off');
+              localStorage.setItem('murmur.mic.voiceEnter',JSON.stringify({enabled:false,phrase:'send now'}));
+            }''')
         page.locator('#action').click()
         if not page.evaluate('!!navigator.mediaDevices && !!window.AudioContext'):
             assert engine.name=='webkit' and sys.platform=='win32'
@@ -208,8 +215,51 @@ def check(engine,folder,output,light=False):
         heights="Array.from(document.querySelectorAll('#bars rect'),b=>+b.getAttribute('height'))"
         rest=page.evaluate(heights)
         assert page.evaluate(colors)==['rgb(254,201,135)','rgb(141,185,252)']
+        settings=page.get_by_role('button',name='Listening settings')
+        settings.wait_for()
+        expected=dict(defaults,continuous_input=False,voice_enter_phrase='send now' if light else 'green radish')
+        assert phone.listening==expected
         assert mode.is_enabled() and mode.get_attribute('aria-checked')=='false'
         screen('ready')
+        dialog=page.locator('#listening')
+        phrase=page.locator('#phrase')
+        voice=page.locator('#voiceEnter')
+        apply=page.locator('#applyListening')
+        settings.tap()
+        assert dialog.is_visible() and phrase.input_value()==expected['voice_enter_phrase']
+        assert voice.get_attribute('aria-checked')=='false'
+        assert 'send a message' in page.locator('#voiceHelp').inner_text()
+        screen('listening')
+        page.set_viewport_size({'width':320,'height':568})
+        page.locator('#continuousSetting').tap()
+        voice.tap()
+        assert dialog.evaluate('d=>d.scrollHeight<=d.clientHeight+1 && d.scrollWidth<=d.clientWidth')
+        screen('listening-compact')
+        for invalid in ['!!!', 'x'*81]:
+            phrase.fill(invalid)
+            apply.tap()
+            assert phrase.get_attribute('aria-invalid')=='true' and phone.listening==expected
+        phrase.fill('  send   it  ')
+        apply.tap()
+        dialog.wait_for(state='hidden')
+        expected=dict(continuous_input=True,voice_enter_enabled=True,voice_enter_phrase='send it')
+        assert phone.listening==expected and mode.get_attribute('aria-checked')=='true'
+        assert page.evaluate("JSON.parse(localStorage.getItem('murmur.mic.voiceEnter')).enabled")
+        assert 'Voice Enter is on' in page.locator('#hint').inner_text()
+        mode.tap()
+        wait(lambda:mode.get_attribute('aria-checked')=='false')
+        assert phone.listening==dict(expected,continuous_input=False)
+        settings.tap()
+        assert phrase.input_value()=='send it' and voice.get_attribute('aria-checked')=='true'
+        voice.tap()
+        page.keyboard.press('Escape')
+        assert phone.listening['voice_enter_enabled']
+        settings.tap()
+        voice.tap()
+        apply.tap()
+        dialog.wait_for(state='hidden')
+        assert not phone.listening['voice_enter_enabled'] and not enters
+        page.set_viewport_size({'width':390,'height':844})
         history_button.tap()
         respond('list')
         preview=page.locator('.summary').first
@@ -463,17 +513,18 @@ def check(engine,folder,output,light=False):
         # key automatically, replays a tap while pending, or closes the track.
         mode.focus()
         page.keyboard.press('Space')
-        assert mode.get_attribute('aria-checked')=='true'
+        wait(lambda:mode.get_attribute('aria-checked')=='true')
         page.keyboard.press('Space')
-        assert mode.get_attribute('aria-checked')=='false'
+        wait(lambda:mode.get_attribute('aria-checked')=='false')
         mode.tap()
+        wait(lambda:mode.get_attribute('aria-checked')=='true')
         assert page.evaluate("localStorage.getItem('murmur.mic.continuous')==='on'")
         screen('continuous-ready')
         page.locator('#action').tap()
         page.get_by_text('Listening',exact=True).wait_for()
         wait(lambda:phone.started.is_set())
         wait(lambda:page.evaluate(heights+".some(h=>h>40)"))
-        assert mode.is_disabled() and history_button.is_disabled()
+        assert mode.is_disabled() and history_button.is_disabled() and settings.is_disabled()
         assert page.locator('#label').inner_text()=='Stop'
         assert [page.locator(k).bounding_box() for k in ('#action','#enter')]==bounds
         assert enter.is_enabled() and len(enters)==2
@@ -513,7 +564,8 @@ def check(engine,folder,output,light=False):
         assert page.evaluate("originalTrack.readyState==='ended'") and len(enters)==3
         page.set_viewport_size({'width':390,'height':844})
         mode.tap()
-        assert mode.get_attribute('aria-checked')=='false'
+        wait(lambda:mode.get_attribute('aria-checked')=='false')
+        assert not phone.listening['continuous_input']
         # PC start overrides the local preference only for this take.
         phone.begin(pcm.extend,continuous=True)
         page.get_by_text('Listening',exact=True).wait_for()
