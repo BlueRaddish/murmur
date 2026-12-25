@@ -44,7 +44,8 @@ for bad in (struct.pack('!I',0),struct.pack('!I',MAX_FRAME+1),struct.pack('!IB',
     else: raise AssertionError('Malformed frame was accepted')
 
 class SocketPeer:
-    def __init__(self,pcm=None,lab=False):
+    def __init__(self,pcm=None,lab=False,listening=False):
+        self.options = {"listening": True} if listening else {}
         self.lab=lab
         self.pc,self.phone=socket.socketpair()
         self.pc.settimeout(8); self.phone.settimeout(8)
@@ -67,7 +68,7 @@ class SocketPeer:
             s.close()
     def run(self):
         try:
-            self.writer.command('hello',version=1,rate=16000,format='s16le-mono',lab=self.lab)
+            self.writer.command('hello',version=1,rate=16000,format='s16le-mono',lab=self.lab,**self.options)
             self.messages.append(control(read_frame(self.phone)[1]))
             assert self.messages[0]['op']=='hello_ack'
             while True:
@@ -90,7 +91,7 @@ class SocketPeer:
                     split=(len(self.pcm)//4)*2
                     for i in range(split,len(self.pcm),640): self.writer.send(PCM,token.bytes+self.pcm[i:i+640])
                     self.writer.command('ended',id=str(token))
-                elif op not in ('state','complete','enter_result','library'): raise AssertionError(op)
+                elif op not in ('state','complete','enter_result','library','listening_ack'): raise AssertionError(op)
         except (EOFError,OSError):
             pass
         except Exception as exc:
@@ -113,6 +114,79 @@ def app_for(bridge):
         app.audio_seen.append(audio.copy()); return 'Stream fixture sentence.'
     app.transcribe=transcribe
     return app
+
+def check_listening():
+    first, second = Companion(), Companion()
+    app = app_for(first)
+    app.phones = (first, second)
+    app.cfg.update(voice_enter_phrase='desktop only', model='private')
+    saved = app.cfg.copy()
+    desktop = dict(continuous_input=False, voice_enter_enabled=False, voice_enter_phrase='desktop only')
+    mobile = dict(continuous_input=True, voice_enter_enabled=True, voice_enter_phrase='green radish')
+    events = []
+    class Sink:
+        target = staticmethod(lambda: 42)
+        def phone_key(self, text=None, *, expected=None):
+            assert expected == 42
+            events.append(text or '<Enter>')
+            return True
+    app.typist = Sink()
+    def update(peer, settings, applied, ok=True):
+        offset = len(peer.messages)
+        peer.writer.command('listening', settings=settings)
+        replies = lambda: [m for m in peer.messages[offset:] if m['op'] == 'listening_ack']
+        eventually(replies)
+        assert replies() == [dict(op='listening_ack', ok=ok, settings=applied)], replies()
+
+    a, b = SocketPeer(b'', listening=True), SocketPeer(b'', listening=True)
+    try:
+        for phone, peer, name in ((first, a, 'Galaxy'), (second, b, 'Browser 1')):
+            app._configure_phone(phone)
+            phone.device_name = name
+            phone.connect('fixture', lambda:peer)
+            eventually(lambda:peer.messages)
+            assert peer.messages[0]['listening'] == desktop
+            assert phone.listening is None
+        app.start(True)
+        assert not app.recording and not a.sessions
+        update(a, dict(mobile, voice_enter_phrase=' green   radish '), mobile)
+        for bad in (None, {}, dict(mobile, model='tiny'), dict(mobile, continuous_input=1),
+                    dict(mobile, voice_enter_enabled='true'), dict(mobile, voice_enter_phrase='!'),
+                    dict(mobile, voice_enter_phrase='a'*81)):
+            update(a, bad, mobile, False)
+        update(b, desktop, desktop)
+        assert app.phone_listening() == ('Galaxy', mobile)
+        app.start(True)
+        eventually(lambda:app.state == 'persistent')
+        assert app.take.flow and app.take.flow.phrase == ('green', 'radish')
+        update(a, desktop, mobile, False)
+        with app.ctl:
+            app.take.flow.target = 42
+            app._paste_passage(app.take, 'Desktop only.')
+            app._paste_passage(app.take, 'Green radish!', deadline=time.monotonic()+5)
+        assert events == ['Desktop only.', '<Enter>'], events
+        app.stop()
+        eventually(lambda: not app.pending and first.session is None)
+        b.writer.command('request_start', continuous=True)
+        eventually(lambda:app.state == 'persistent')
+        assert app.phone_listening() == ('Browser 1', desktop) and not app.take.flow
+        app.stop()
+        eventually(lambda: not app.pending and second.session is None)
+        app._select_phone(first)
+        assert app.phone_listening() == ('Galaxy', mobile)
+        a.close()
+        eventually(lambda:not first.connected)
+        assert app.phone_listening() is None and app._listening_settings() is app.cfg
+        legacy = SocketPeer(b'')
+        first.connect('fixture', lambda:legacy)
+        eventually(lambda:legacy.messages)
+        assert 'listening' not in legacy.messages[0] and app.phone_listening() is None
+        assert app.cfg == saved and not (a.errors or b.errors or legacy.errors)
+    finally:
+        first.close()
+        second.close()
+
+check_listening()
 
 # Recreate a desktop launch with a saved device and run the real timer and
 # framing against two socket peers. No window or live Bluetooth link required.
