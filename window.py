@@ -2633,17 +2633,23 @@ class AppWindow:
     def _listening(self, parent) -> None:
         p = self.pal
         g = self._group(parent, "Listening")
-        r = _Row(self, g, "Continuous input",
-                 "Double-tap Ctrl+Win to keep listening. Pause 1.5 seconds to paste in the active app.")
-        self._toggle(r.right, self.cfg.get("continuous_input", False), key="continuous_input")
-        self.r_voice = _Row(self, g, "Voice Enter",
-                            "In continuous input on PC or phone, say this phrase on its own to press Enter. "
-                            "This may send a message.")
+        self._phone_settings = None
+        self.r_continuous = _Row(self, g, "Continuous input", self.CONTINUOUS_HINT)
+        self.listening_source = tk.Label(g, image=self.icon("phone", p["ring"]), compound="left",
+                                         font=self.F["meta"], fg=p["ink"], bg=g["bg"],
+                                         anchor="w", justify="left", bd=0, padx=self.px(SP[0]), pady=0)
+        self.listening_source.bind("<Configure>", lambda e: e.widget.configure(
+            wraplength=max(e.width - self.px(32), self.px(80))))
+        self._toggle(self.r_continuous.right, self.cfg.get("continuous_input", False),
+                     key="continuous_input", can_toggle=self._local_listening)
+        self.r_voice = _Row(self, g, "Voice Enter", self.VOICE_HINT)
         self._toggle(self.r_voice.right, self.cfg.get("voice_enter_enabled", False),
-                     key="voice_enter_enabled", on_change=self._set_voice_enter, persist=False)
+                     key="voice_enter_enabled", on_change=self._set_voice_enter, persist=False,
+                     can_toggle=self._local_listening)
         self.e_voice = self._entry(self.r_voice.right, self.cfg.get("voice_enter_phrase", "green radish"),
                                    16, self.F["body"], self._set_voice_enter, w=W_COMBO - 40 - SP[1])
         self.e_voice.master.pack(side="right", padx=(0, self.px(SP[1])))
+        self.refresh_listening()
         r = _Row(self, g, "Trigger key", "A headset button, media key or F13; double-tap records, triple-tap opens the app or toggles enabled voice, a tap stays the key's own")
         # three widgets in one right-aligned group: packed straight into r.right they hugged the
         # LEFT edge of the control column and broke the one right edge every other row shares
@@ -2692,6 +2698,55 @@ class AppWindow:
         self.e_lang = self._entry(self.r_lang.right, self.cfg.get("language") or "", 6,
                                   self.F["body"], self._set_lang, w=W_FIELD, placeholder="auto")
         self.e_lang.master.pack(side="right")
+
+    CONTINUOUS_HINT = "Double-tap Ctrl+Win to keep listening. Pause 1.5 seconds to paste in the active app."
+    VOICE_HINT = "Say this phrase on its own during continuous input to press Enter. This may send a message."
+
+    def _local_listening(self) -> bool:
+        # A phone can take over between the last service poll and a click or FocusOut.
+        if self._phone_settings is not None:
+            return False
+        self.refresh_listening()
+        return self._phone_settings is None
+
+    def refresh_listening(self) -> None:
+        """Mirror the selected phone without writing its values to the PC config."""
+        if self.win is None or not self.win.winfo_exists() or "voice_enter_enabled" not in self.ctl:
+            return
+        read = getattr(self.get_app(), "phone_listening", None)
+        source = read() if callable(read) else None
+        if source == self._phone_settings:
+            return
+        self._phone_settings = (source[0], source[1].copy()) if source else None
+        remote = source is not None
+        values = source[1] if remote else self.cfg
+        phrase = values.get("voice_enter_phrase", "green radish")
+        entry = self.e_voice
+        for row, key in ((self.r_continuous, "continuous_input"), (self.r_voice, "voice_enter_enabled")):
+            self.ctl[key].reflect(values.get(key, False), remote)
+            row.label.configure(fg=self.pal["muted" if remote else "ink"])
+        self.r_voice.error("")
+        entry.paint(False)
+        entry.configure(state="normal")
+        entry.delete(0, "end")
+        entry.insert(0, phrase)
+        if remote:
+            name = " ".join(source[0].split()) or "phone"
+            self.listening_source.configure(text=f"Using {name} settings  ·  Edit on your phone")
+            self.listening_source.pack(before=self.r_continuous.frame, fill="x", padx=self.cpad,
+                                       pady=(self.px(SP[2]), 0))
+            self.r_continuous.desc.configure(text="Pause 1.5 seconds to paste in the active app.")
+            self.r_voice.desc.configure(text=f"Say “{phrase}” on its own to press Enter. This may send a message.")
+            entry.configure(state="disabled", takefocus=0)
+            entry.master.pack_forget()
+            if self.win.focus_get() in (entry, self.ctl["continuous_input"], self.ctl["voice_enter_enabled"]):
+                self._tab(False)
+        else:
+            self.listening_source.pack_forget()
+            self.r_continuous.desc.configure(text=self.CONTINUOUS_HINT)
+            self.r_voice.desc.configure(text=self.VOICE_HINT)
+            entry.configure(takefocus=1)
+            entry.master.pack(side="right", padx=(0, self.px(SP[1])))
 
     def _history_group(self, parent) -> None:
         g = self._group(parent, "History")
@@ -3019,7 +3074,7 @@ class AppWindow:
         c.bind("<Right>", lambda e: set_(val[0] + 0.01, True))
         paint()
 
-    def _toggle(self, parent, value, key="haze", on_change=None, *, persist=True) -> None:
+    def _toggle(self, parent, value, key="haze", on_change=None, *, persist=True, can_toggle=None) -> None:
         """36 x 20. Off: the ground with a `stroke_field` hairline round it and a 12 px `muted`
         knob (ink under the pointer); on: a `ring` track (a touch of ink under the pointer)
         with a 14 px white knob. A flip slides the knob in three frames (t = 0, .5, 1, 33 ms
@@ -3035,7 +3090,10 @@ class AppWindow:
         self.focus_visible(l, ground)
 
         def frame(is_on, hover, t):
-            if is_on:
+            if l["state"] == "disabled":
+                track, knob, edge, d = ((p["muted"], ground, None, 14) if is_on else
+                                        (ground, p["muted"], p["stroke_field"], 12))
+            elif is_on:
                 track, knob, edge, d = (mix(p["ring"], p["ink"], .10) if hover else p["ring"]), "#ffffff", None, 14
             else:
                 track, knob, edge, d = ground, (p["ink"] if hover else p["muted"]), p["stroke_field"], 12
@@ -3063,7 +3121,16 @@ class AppWindow:
             steps = (0.0, 0.5, 1.0) if on[0] else (1.0, 0.5, 0.0)
             slide(steps if self.motion else steps[-1:])
 
+        def reflect(checked, locked):
+            self._cancel(("toggle", key))
+            on[0] = bool(checked)
+            l.configure(state="disabled" if locked else "normal", takefocus=int(not locked),
+                        cursor="arrow" if locked else "hand2")
+            paint(False, float(on[0]))
+
         def toggle(*_):
+            if l["state"] == "disabled" or (can_toggle and not can_toggle()):
+                return
             set_checked(not on[0])
             if persist:
                 self.cfg[key] = on[0]
@@ -3073,6 +3140,7 @@ class AppWindow:
 
         l.checked = lambda: on[0]
         l.set_checked = set_checked
+        l.reflect = reflect
         self.ctl[key] = l
         l.bind("<Enter>", lambda e: paint(True))
         l.bind("<Leave>", lambda e: paint(False))
@@ -3135,6 +3203,8 @@ class AppWindow:
         self.save()
 
     def _set_voice_enter(self) -> None:
+        if not self._local_listening():
+            return
         # The switch may be clicked while the entry still has focus. Commit both together.
         switch = self.ctl["voice_enter_enabled"]
         phrase = " ".join(self.e_voice.value().split())
