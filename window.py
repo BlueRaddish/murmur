@@ -2736,7 +2736,10 @@ class AppWindow:
             self.listening_source.pack(before=self.r_continuous.frame, fill="x", padx=self.cpad,
                                        pady=(self.px(SP[2]), 0))
             self.r_continuous.desc.configure(text="Pause 1.5 seconds to paste in the active app.")
-            self.r_voice.desc.configure(text=f"Say “{phrase}” on its own to press Enter. This may send a message.")
+            active = values.get("continuous_input") and values.get("voice_enter_enabled")
+            self.r_voice.desc.configure(text=(
+                f"Say “{phrase}” on its own to press Enter. This may send a message." if active else
+                f"The phrase “{phrase}” is inactive."))
             entry.configure(state="disabled", takefocus=0)
             entry.master.pack_forget()
             if self.win.focus_get() in (entry, self.ctl["continuous_input"], self.ctl["voice_enter_enabled"]):
@@ -3089,8 +3092,11 @@ class AppWindow:
         l.pack(side="right")
         self.focus_visible(l, ground)
 
+        # Tk stipples a disabled Label image. Keep the switch legible with a muted track.
+        l.locked = False
+
         def frame(is_on, hover, t):
-            if l["state"] == "disabled":
+            if l.locked:
                 track, knob, edge, d = ((p["muted"], ground, None, 14) if is_on else
                                         (ground, p["muted"], p["stroke_field"], 12))
             elif is_on:
@@ -3124,12 +3130,12 @@ class AppWindow:
         def reflect(checked, locked):
             self._cancel(("toggle", key))
             on[0] = bool(checked)
-            l.configure(state="disabled" if locked else "normal", takefocus=int(not locked),
-                        cursor="arrow" if locked else "hand2")
+            l.locked = locked
+            l.configure(takefocus=int(not locked), cursor="arrow" if locked else "hand2")
             paint(False, float(on[0]))
 
         def toggle(*_):
-            if l["state"] == "disabled" or (can_toggle and not can_toggle()):
+            if l.locked or (can_toggle and not can_toggle()):
                 return
             set_checked(not on[0])
             if persist:
