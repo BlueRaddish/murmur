@@ -224,7 +224,21 @@ SAMPLE80 = "The quick brown fox jumps over the lazy dog while the band plays on 
 
 # --- domain ---------------------------------------------------------------------------------
 
-MODELS = ["tiny.en", "base.en", "small.en", "tiny", "base", "small"]   # nothing over ~500 MB: the app stays light (the user's rule)
+# Keep the saved and CLI identifiers stable and the largest download under 500 MB.
+MODEL_LABELS = {
+    "tiny.en": "English only · Fastest",
+    "base.en": "English only · Balanced",
+    "small.en": "English only · Most accurate",
+    "tiny": "Multilingual · Fastest",
+    "base": "Multilingual · Balanced",
+    "small": "Multilingual · Most accurate",
+}
+MODELS = list(MODEL_LABELS)
+MODEL_HINTS = {
+    "tiny": "Quick drafts. May miss names or technical terms.",
+    "base": "Everyday dictation. Balances speed and accuracy.",
+    "small": "Better for names and technical terms. Takes longer.",
+}
 MIC_DEFAULT = "System default"      # the microphone combo's first entry (cfg["mic"] = None)
 PRESETS = ["#ffffff", "#e63c3c", "#ff7a1a", "#ffc82a", "#4ade80", "#22d3ee", "#3c8cff", "#a855f7", "#ff4fa3"]
 MEDIA_KEYS = {0xB3: "Play/Pause", 0xB2: "Media Stop", 0xB0: "Next Track", 0xB1: "Previous Track", 0xAD: "Mute",
@@ -872,6 +886,7 @@ class _Row:
             self.chip = tk.Label(self.head, text="restart to apply", font=ui.F["meta"],
                                  bg=self.head["bg"], fg=ui.pal["muted"], bd=0, padx=0, pady=0)
             self.chip.pack(side="left", padx=(ui.px(SP[1]), 0))
+            ui.jobs[("restart", id(self))] = ui.win.after_idle(lambda: self._fit(self.left.master.winfo_width()))
 
     def error(self, msg) -> None:
         self.err.configure(text=msg or "")
@@ -2666,11 +2681,14 @@ class AppWindow:
         self.v_mic = tk.StringVar(value=sel or names[0])
         self._combo(self.r_mic, self.v_mic, names, self._set_mic)
 
-        self.r_model = _Row(self, g, "Model", "Bigger is slower and more accurate · applies after restart")
-        self.v_model = tk.StringVar(value=self.cfg.get("model", MODELS[0]))
-        self._combo(self.r_model, self.v_model, MODELS, self._set_model, font=self.mf["mono"])
+        model = self.cfg.get("model", "base.en")
+        self.r_model = _Row(self, g, "Transcription model", MODEL_HINTS[model.split(".")[0]])
+        self.v_model = tk.StringVar(value=MODEL_LABELS[model])
+        labels = list(MODEL_LABELS.values())
+        width = max(map(self.mf["body"].measure, labels)) + self.px(48)
+        self.model_picker = self._combo(self.r_model, self.v_model, labels, self._set_model, width=width)
 
-        self.r_lang = _Row(self, g, "Language", "Blank = auto (en for *.en models) · applies after restart")
+        self.r_lang = _Row(self, g, "Language", self._language_hint(model))
         self.e_lang = self._entry(self.r_lang.right, self.cfg.get("language") or "", 6,
                                   self.F["body"], self._set_lang, w=W_FIELD, placeholder="auto")
         self.e_lang.master.pack(side="right")
@@ -2765,18 +2783,27 @@ class AppWindow:
         show_ph()
         return e
 
-    def _combo(self, row, var, values, commit, restart=True, font=None) -> None:
+    def _combo(self, row, var, values, commit, restart=True, width=None):
         """ttk cannot round a combobox, so it goes inside the same rounded field as an entry
         with its own border painted out (`bordercolor`/`lightcolor`/`darkcolor` = the fill) -
         the shape underneath is the only edge you see."""
-        box = self._field(row.right, self.px(W_COMBO), self.px(H_CTL))
+        box = self._field(row.right, width or self.px(W_COMBO), self.px(H_CTL))
         box.pack(side="right")
         c = ttk.Combobox(box, textvariable=var, values=values, state="readonly",
-                         style="M.TCombobox", font=font or self.mf["body"])
+                         style="M.TCombobox", font=self.mf["body"])
         box.slot(c)
-        c.bind("<FocusIn>", lambda e: box.paint("focus"))
-        c.bind("<FocusOut>", lambda e: box.paint())
+
+        def focus(state):
+            box.paint(state)
+            # On Windows, repainting the rounded field can cover the native child.
+            key = ("combo", id(c))
+            self._cancel(key)
+            self.jobs[key] = self.win.after_idle(lambda: c.winfo_exists() and c.event_generate("<Expose>"))
+
+        c.bind("<FocusIn>", lambda e: focus("focus"))
+        c.bind("<FocusOut>", lambda e: focus("idle"))
         c.bind("<<ComboboxSelected>>", lambda e: (commit(), restart and row.restart(), c.selection_clear()))
+        return c
 
     def _segment(self, parent, key, options, value, on_pick, icons=None) -> None:
         """One rounded container - a `ctl_press` track, no hairline - with the picked option as
@@ -3091,8 +3118,20 @@ class AppWindow:
             self.cfg["mic"] = dict(self.mics)[int(mic.split(":")[0])]
         self.save()
 
+    @staticmethod
+    def _language_hint(model):
+        if model.endswith(".en"):
+            return "For other languages, choose a Multilingual model above."
+        return "Leave blank to detect the language or enter a code like es for Spanish."
+
     def _set_model(self) -> None:
-        self.cfg["model"] = self.v_model.get().strip() or self.cfg.get("model")
+        index = self.model_picker.current()
+        if index < 0:
+            return
+        model = MODELS[index]
+        self.r_model.desc.configure(text=MODEL_HINTS[model.split(".")[0]])
+        self.r_lang.desc.configure(text=self._language_hint(model))
+        self.cfg["model"] = model
         self.save()
 
     def _set_voice_enter(self) -> None:

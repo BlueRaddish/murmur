@@ -942,12 +942,27 @@ win.e_days.event_generate("<Return>")
 root.update()
 assert len(saves) == n and cfg["retention_days"] == 3.0 and win.r_days.err.winfo_ismapped()
 
-n = len(saves)
-win.v_model.set("base.en")
-win.r_model.restart()
-win._set_model()
+win.win.geometry(f"{px_(600)}x{px_(560)}")
 root.update()
-assert cfg["model"] == "base.en" and len(saves) == n + 1 and win.r_model.chip is not None
+picker = win.model_picker
+assert picker.get() == "English only · Most accurate" and cfg["model"] == "small.en"
+choices = [("English only · Fastest", "tiny.en"), ("English only · Balanced", "base.en"),
+           ("English only · Most accurate", "small.en"), ("Multilingual · Fastest", "tiny"),
+           ("Multilingual · Balanced", "base"), ("Multilingual · Most accurate", "small")]
+assert tuple(picker["values"]) == tuple(name for name, _ in choices)
+for name, model_id in choices + [choices[1]]:
+    n = len(saves)
+    picker.set(name)
+    picker.event_generate("<<ComboboxSelected>>")
+    root.update()
+    assert len(saves) == n + 1 and saves[-1]["model"] == cfg["model"] == model_id
+    assert picker.get() == name and picker.xview() == (0.0, 1.0)
+    assert win.r_model.desc.cget("text") == W.MODEL_HINTS[model_id.split(".")[0]]
+    assert ("Multilingual" in win.r_lang.desc.cget("text")) == model_id.endswith(".en")
+    assert win.r_model.head.winfo_width() >= win.r_model.head.winfo_reqwidth()
+assert cfg["model"] == "base.en" and win.r_model.chip is not None
+win.win.geometry(f"{px_(780)}x{px_(560)}")
+root.update()
 # "restart to apply" is plain meta text after the label - no pill, no accent
 assert (win.r_model.chip.cget("text") == "restart to apply" and win.r_model.chip.cget("fg") == win.pal["muted"]
         and not win.r_model.chip.cget("image") and win.r_model.chip.winfo_ismapped())
