@@ -768,14 +768,18 @@ class Murmur:
         if getattr(self, "_remote_finishing", False):
             log("phone: waiting for the previous recording to finish")
             return
-        if continuous is None:
-            continuous = self.cfg.get("continuous_input", False)
-        continuous = persistent and delivery is None and continuous is True
-        if isinstance(self.recorder, PhoneRecorder):
-            self.recorder.continuous = continuous
+        phone = self.recorder.companion if isinstance(self.recorder, PhoneRecorder) else None
         self._capture_starting = True
         try:
-            self.recorder.start()
+            # Freeze one profile through begin() so a concurrent edit cannot split a take.
+            with phone.lock if phone else contextlib.nullcontext():
+                settings = self._listening_settings()
+                if continuous is None or settings is not self.cfg:
+                    continuous = settings.get("continuous_input", False)
+                continuous = persistent and delivery is None and continuous is True
+                if phone:
+                    self.recorder.continuous = continuous
+                self.recorder.start()
         except Exception as e:  # mic unplugged, device busy: stay idle, keep the listener alive
             self._capture_starting = False
             self.persistent = False
@@ -793,7 +797,7 @@ class Murmur:
         self.take.delivery = delivery
         try:
             if continuous:
-                self.take.flow = Passages(SAMPLE_RATE, enter_phrase(self.cfg))
+                self.take.flow = Passages(SAMPLE_RATE, enter_phrase(settings))
             elif not self.cfg.get("streaming", True):
                 raise RuntimeError("streaming off")   # whole take at release, like v0.5
             threading.Thread(target=self._stream_loop, args=(self.take,), daemon=True).start()
@@ -914,8 +918,23 @@ class Murmur:
                     self.pending -= 1
                     self._set("busy" if self.pending else "idle")
 
+    def phone_listening(self):
+        """The selected source only. Other connected phones retain independent settings."""
+        phone = getattr(self, "phone", None)
+        if (phone is not None and self.cfg.get("phone_enabled")
+                and getattr(self.recorder, "companion", None) is phone and phone.connected):
+            settings = getattr(phone, "listening", None)
+            if settings is not None:
+                return phone.device_name, settings
+        return None
+
+    def _listening_settings(self):
+        active = self.phone_listening()
+        return active[1] if active else self.cfg
+
     def _configure_phone(self, phone):
         """Bind callbacks to the initiating link, never whichever phone is selected later."""
+        phone.listening_defaults = lambda: self.cfg
         phone.set_palette(*phone_palette(self.cfg))
         phone.on_enter = lambda: self._phone_enter(phone)
         phone.on_request = lambda action, gen, token, live=False: self._phone_action(action, phone, gen, token, live)
@@ -1316,7 +1335,7 @@ class Murmur:
             if final or flow.enter:
                 return
             if (flow.target and flow.last_target in (None, flow.target) and not flow.missed
-                    and flow.phrase == enter_phrase(self.cfg)
+                    and flow.phrase == enter_phrase(self._listening_settings())
                     and deadline is not None and time.monotonic() < deadline):
                 try:
                     if self.typist.phone_key(expected=flow.target):
@@ -1697,7 +1716,7 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
         if connect_phone:
             from phone_bluetooth import paired_devices
             try:
-                paired = any(d["address"] == connect_phone.upper() for d in paired_devices())
+                paired = next((d for d in paired_devices() if d["address"] == connect_phone.upper()), None)
             except OSError as exc:
                 log(f"Bluetooth unavailable: {exc}")
                 paired = False
@@ -1707,7 +1726,8 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
                 app = holder["app"]
                 if paired:
                     panel = session_for(root, app, cfg, on_save)
-                    link = panel.start_connection(connect_phone.upper(), share=share_phone_history)
+                    link = panel.start_connection(connect_phone.upper(), share=share_phone_history,
+                                                  name=paired.get("name"))
                     def report():
                         if link and link.connecting:
                             root.after(250, report)
@@ -1744,6 +1764,8 @@ def run_app(factory, cfg: dict, cfg_path: Path, connect_phone=None, share_phone_
                 icon.update_menu()
             overlay.tick()
             app = holder["app"]
+            if app and win.win is not None and win.view == "settings":
+                win.refresh_listening()
             if app and app.phones:
                 app._serve_phone_history(history, win.open_phone_prompt)
         except Exception as e:   # a draw bug must not stop the timer (the overlay would freeze)

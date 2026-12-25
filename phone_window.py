@@ -34,6 +34,13 @@ class DeviceLink:
         return self.admitted and self.phone.connected
 
 
+def device_name(device, devices):
+    text = device.get('name') or 'Android phone'
+    if sum(d.get('name') == device.get('name') for d in devices) > 1:
+        text += ' · ' + device['address'][-5:]
+    return text
+
+
 class PhoneSession:
     """The Tk thread publishes a snapshot of admitted phones to capture control."""
 
@@ -119,7 +126,7 @@ class PhoneSession:
             return
         self.start_connection(link.address, automatic=True)
 
-    def start_connection(self, address, browser=None, lab=False, share=False, automatic=False):
+    def start_connection(self, address, browser=None, lab=False, share=False, automatic=False, name=None):
         if self.closed:
             return
         if not self.available():
@@ -140,10 +147,16 @@ class PhoneSession:
 
         def work():
             try:
-                if automatic and not any(d['address'] == address for d in paired_devices()):
-                    raise OSError('Check Bluetooth and make sure this phone is still paired.')
+                display = name
+                if automatic:
+                    devices = paired_devices()
+                    paired = next((d for d in devices if d['address'] == address), None)
+                    if paired is None:
+                        raise OSError('Check Bluetooth and make sure this phone is still paired.')
+                    display = device_name(paired, devices)
                 if cancel.is_set():
                     return
+                link.phone.device_name = display or link.key
                 link.phone.connect(address, (lambda: browser) if browser else None,
                                    cancelled=cancel.is_set, lab=lab, share_history=share)
                 result = (True, '')
@@ -423,7 +436,8 @@ class ConnectionPane:
         return True
 
     def start(self, address, browser=None):
-        link = self.session.start_connection(address, browser, lab=self.page == 'lab', share=self.share)
+        name = next((device_name(d, self.devices) for d in self.devices if d['address'] == address), None)
+        link = self.session.start_connection(address, browser, lab=self.page == 'lab', share=self.share, name=name)
         if link:
             self.share = False
             if self.page != 'devices':
@@ -515,16 +529,11 @@ class ConnectionPane:
         if lab:
             self.back_button()
         known = {d['address']:d for d in self.devices}
-        def name(device):
-            text = device['name'] or 'Android phone'
-            if sum(d['name'] == device['name'] for d in self.devices) > 1:
-                text += ' · ' + device['address'][-5:]
-            return text
         shown = [link for link in s.links.values() if not lab or link is self.request]
         if shown:
             group = ui._voice_group(self.body, 'Companion app' if not lab else 'Murmur Lab', first=True)
             for link in shown:
-                title = name(known[link.key]) if link.key in known else link.key
+                title = device_name(known[link.key], self.devices) if link.key in known else link.key
                 self.active_row(group, link, title)
         devices = [d for d in self.devices if d['address'] not in s.links and (d['paired'] or not lab)]
         if devices or not shown:
@@ -543,7 +552,7 @@ class ConnectionPane:
             desc = 'Bluetooth · ' + ('Nearby' if device['nearby'] else 'Paired')
             if not device['paired']:
                 desc = 'Pair this phone in Windows first'
-            row = self.device_row(group, name(device), desc)
+            row = self.device_row(group, device_name(device, self.devices), desc)
             cmd = (lambda a=address: self.start(a)) if device['paired'] else self.pair
             label = ('Connect and share' if lab else 'Connect') if device['paired'] else 'Pair in Windows'
             if not lab and device['paired'] and address == s.cfg.get('phone_address'):
