@@ -78,8 +78,9 @@ section { position:relative; margin-block:auto }
   letter-spacing:-.03em; line-height:1.1;
 }
 h1 { font-size:clamp(1.6rem,7.6vw,2rem); font-weight:630; line-height:1.2; letter-spacing:-.04em; margin:0 }
-.live h1 { color:var(--accent); font-size:1rem; letter-spacing:0; margin-bottom:8px }
-.live h1::before { content:""; display:inline-block; width:.5em; height:.5em; margin:0 .46em .09em 0; background:currentColor; border-radius:50% }
+.live h1 { color:var(--accent) }
+.timed h1 { font-size:1rem; letter-spacing:0; margin-bottom:8px }
+.timed h1::before { content:""; display:inline-block; width:.5em; height:.5em; margin:0 .46em .09em 0; background:currentColor; border-radius:50% }
 p { color:var(--muted); margin:10px auto 0; max-width:330px; line-height:1.45; text-wrap:pretty }
 #messages { display:grid; place-items:center }
 #messages>* { grid-area:1 / 1; margin:0 }
@@ -229,7 +230,7 @@ dialog p { margin:14px 0 0; font-size:.94rem }
   <section>
     <div id="spotlight" aria-hidden="true"></div>
     <div role="status"><h1>Connect to your PC</h1></div>
-    <div id="clock"></div>
+    <div id="clock" hidden></div>
   </section>
   <footer>
     <div id="messages">

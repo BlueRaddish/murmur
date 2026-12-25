@@ -398,6 +398,8 @@ function show(title,hint,text,live=false,success=false){
   document.body.classList.toggle('linked',linked);
   document.body.classList.toggle('ready',linked && !current);
   document.body.classList.toggle('live',live);
+  document.body.classList.toggle('timed',live && !continuousTake);
+  el('clock').hidden=!live || continuousTake;
   heading.textContent=title;el('hint').textContent=hint;
   el('badge').textContent=live?'Connected · Recording':linked?'Connected · Mic off':'Mic off';
   action.disabled=!text;label.textContent=text || 'Please wait…';
@@ -498,9 +500,10 @@ async function start(id,continuous){
     if(continuousTake)show('Listening','Pause to paste. Keep this page open.','Stop',true);
     else show('Recording','Keep this page open while you dictate.','Stop & transcribe',true);
     meter(id);
+    if(continuousTake)return;
     function update(){
       const seconds=Math.floor((performance.now()-started)/1000);
-      if(!continuousTake && seconds>=1800){failed(id,'30-minute recording limit reached.');return}
+      if(seconds>=1800){failed(id,'30-minute recording limit reached.');return}
       el('clock').textContent=[Math.floor(seconds/60),seconds%60].map(v=>String(v).padStart(2,'0')).join(':');
     }
     update();timer=setInterval(update,500);

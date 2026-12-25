@@ -346,6 +346,8 @@ def check(engine,folder,output,light=False):
             "nodes=>nodes.map(b=>[+b.getAttribute('y'),+b.getAttribute('height')])")
         assert len(bars)>40 and all(y>=0 and abs(y+h-102)<.001 for y,h in bars)
         assert max(h for y,h in bars)-min(h for y,h in bars)>20
+        clock=page.locator('#clock')
+        assert clock.is_visible() and clock.inner_text().startswith('00:')
         screen('live')
         assert history_button.is_disabled()
         assert enter.is_hidden()
@@ -477,6 +479,7 @@ def check(engine,folder,output,light=False):
         assert enter.is_enabled() and len(enters)==2
         session=phone.session
         page.evaluate("window.originalTrack=lastTrack")
+        assert clock.is_hidden() and not clock.text_content()
         screen('continuous-live')
         enter.tap()
         wait(lambda:len(enters)==3)
@@ -495,9 +498,11 @@ def check(engine,folder,output,light=False):
         page.set_viewport_size({'width':320,'height':568})
         page.locator('#enterFeedback').wait_for(state='hidden')
         screen('continuous-compact')
-        # Advance only the visual clock, keeping the real microphone graph live.
+        # Simulate a long take and check that audio still flows past a timer tick.
         page.evaluate("started-=1805*1000")
-        wait(lambda:page.locator('#clock').inner_text().startswith('30:'))
+        received=len(pcm)
+        wait(lambda:len(pcm)>received+32000)
+        assert clock.is_hidden() and not clock.text_content()
         assert enter.is_enabled() and phone.session==session and not phone.error
         page.locator('#action').tap()
         wait(lambda:phone.session is None)
@@ -513,6 +518,7 @@ def check(engine,folder,output,light=False):
         phone.begin(pcm.extend,continuous=True)
         page.get_by_text('Listening',exact=True).wait_for()
         assert mode.get_attribute('aria-checked')=='true' and enter.is_enabled()
+        assert clock.is_hidden() and not clock.text_content()
         phone.finish()
         phone.send('complete')
         phone.send('state',state='idle')
