@@ -94,18 +94,23 @@ reduced motion enabled, the meter switches directly to the current state.
 
 ## Continuous input
 
-With Windows 1.9.0 or later, focus the destination field before speaking. Choose the
-switch on the device where you start the session. Both switches default off.
-Changing a preference affects the next recording.
+Focus the destination field before speaking. Turn on **Continuous input**
+above **Record** on the phone or in **Settings → Listening** on Windows.
+Tap **Record** or double-tap Ctrl+Win to start. Hold-to-talk, Hub commands
+and Promptify replies still finish as a single take.
 
-- **Mic or Lab 0.5.0 and the browser**. Connect, turn on **Continuous input**
-  above **Record**, then tap **Record**. Android remembers this choice.
-  Check it again when joining through a fresh browser QR code.
-- **Windows**. Open **Settings → Listening**, enable **Continuous input**,
-  return to the destination and double-tap Ctrl+Win. The tray recording
-  command also works. A PC-started session uses this setting even when
-  a phone is the selected microphone. Hold-to-talk, Hub commands and
-  Promptify replies still finish as a single take.
+With Windows 1.11 and Mic or Lab 0.6 or the current browser companion,
+the active phone supplies Continuous input, Voice Enter and the phrase,
+even when you start from Windows. Open the sliders on your phone, edit
+the settings while idle and tap **Save** (or **Apply** in the browser).
+Unset preferences start with this PC’s values. Android remembers your choices. A new browser address
+can use separate storage, so check the settings after scanning a new QR code.
+
+**Settings → Listening** names the active device and dims those controls.
+Starting a recording from another connected phone selects its settings.
+Disconnect the last phone to use your saved PC preferences again.
+Older companions still choose Continuous input per take and use the PC’s
+Voice Enter settings.
 
 Pause for roughly 1.5 seconds. Murmur detects the break in speech on the PC,
 transcribes the passage locally and pastes it when ready. Continue speaking
@@ -128,11 +133,11 @@ audio. Previously pasted passages stay in place.
 
 ### Voice Enter
 
-On Windows 1.10.0 or later, open **Settings → Listening** and switch on
-**Voice Enter** before starting a continuous session. It defaults off.
-The phrase field starts with **green radish**. Choose a distinctive phrase
-of up to 80 characters. The same setting covers Windows, Android and browser
-sessions. The phone's manual Enter button remains available.
+On the active phone, open the sliders and turn on **Voice Enter**.
+When using a local microphone, use **Settings → Listening** on Windows.
+Voice Enter defaults off. The phrase starts as **green radish**.
+Choose a distinctive phrase of up to 80 characters. The phone's manual
+Enter button remains available.
 
 Try it in a blank document first. Dictate a sentence, wait for the paste,
 say **green radish** by itself, then leave about 1.5 seconds of silence.

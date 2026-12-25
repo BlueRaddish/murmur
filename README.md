@@ -41,11 +41,11 @@ Tap the return arrow to send Enter to the focused PC app between takes.
 For ordinary recordings, **Stop & transcribe** fills the entire control row.
 For longer sessions, turn on [Continuous input](docs/phone-microphone.md#continuous-input)
 above Record. Pause for about 1.5 seconds to paste a passage and keep listening.
-Enter stays beside Stop. For sessions started
-on Windows, use **Settings → Listening → Continuous input** and double-tap
-Ctrl+Win to start. For hands-free Enter, enable **Voice Enter** under
-**Settings → Listening** on Windows before recording. Pause, say **green radish**
-on its own, then pause again. You can change the phrase in the same row.
+Enter stays beside Stop. The active phone supplies its listening settings
+even when you double-tap Ctrl+Win to start on Windows. Use the sliders
+on the phone to enable **Voice Enter** or change the phrase. Pause, say
+**green radish** on its own, then pause again. **Settings → Listening**
+shows which phone is in control. Your PC settings return when you disconnect.
 
 Enable **Share transcription history** before connecting
 to browse previous takes. Tap once to paste or double-tap to read.
