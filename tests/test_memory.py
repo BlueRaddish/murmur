@@ -22,6 +22,32 @@ subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=environment, check=Tr
 environment.update(OPENBLAS_NUM_THREADS="2", CT2_PACKED_GEMM="1")
 subprocess.run([sys.executable, "-c", 'import murmur,os; assert os.environ["OPENBLAS_NUM_THREADS"]=="2"; assert os.environ["CT2_PACKED_GEMM"]=="1"'],
                cwd=ROOT, env=environment, check=True, capture_output=True, creationflags=flags)
+startup = """
+import runpy, sys, tempfile
+from pathlib import Path
+import memory_diagnostics
+device, preload = sys.argv[1:]
+if preload == 'yes':
+    sys.modules['torch'] = object()
+before = sys.modules.get('torch')
+with tempfile.TemporaryDirectory() as tmp:
+    sys.argv = ['murmur.py', '--device', device, '--config', str(Path(tmp)/'missing.json'),
+                '--diagnose-memory', str(Path(tmp)/'report.json')]
+    memory_diagnostics.run_profile = lambda *args: 0
+    try:
+        runpy.run_path('murmur.py', run_name='__main__')
+    except SystemExit as e:
+        assert e.code == 0
+    else:
+        raise AssertionError('CLI did not exit')
+    assert ('torch' in sys.modules) == (device == 'cpu' or preload == 'yes')
+    assert sys.modules.get('torch') is before
+"""
+for device, preload in [('cpu', 'no'), ('cuda', 'no'), ('cpu', 'yes')]:
+    subprocess.run([sys.executable, '-c', startup, device, preload], cwd=ROOT, check=True,
+                   creationflags=flags)
+print("CPU source launch skips optional Torch without overriding preloaded modules or CUDA")
+
 memory = process_memory()
 assert memory["private_commit_bytes"] > 0 and memory["resident_bytes"] > 0
 assert memory["peak_commit_bytes"] >= memory["private_commit_bytes"]
@@ -49,6 +75,7 @@ try:
         destination = Path(temporary) / 'report.json'
         assert murmur.main(['--config', str(config), '--diagnose-memory', str(destination), '--model', 'tiny.en']) == 0
         assert not config.exists()
+        assert "torch" not in sys.modules
         assert received[-1][0]['model'] == 'tiny.en' and received[-1][1] == destination
 finally:
     murmur.claim_instance, murmur.save_config = original_claim, original_save

@@ -1833,6 +1833,9 @@ def main(argv=None) -> int:
     for k in ("model", "device", "language", "mic"):
         if getattr(a, k) is not None:
             cfg[k] = getattr(a, k)
+    if __name__ == "__main__" and not FROZEN and cfg["device"] == "cpu":
+        # Match the packaged exclusion for CTranslate2's optional PyTorch model converter.
+        sys.modules.setdefault("torch", None)
     if a.trigger_vk is not None:
         cfg["trigger_vk"] = a.trigger_vk
     if isinstance(cfg["mic"], str) and cfg["mic"].isdigit():
