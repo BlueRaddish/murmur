@@ -184,6 +184,26 @@ with patch('continuous_input.voice_spans', spans):
             assert app.history == ['1'] and not app.typist.sent
     print('Expired Enter, focus change, failed paste and cancellation passed')
 
+    for failure in ('paste', 'empty', 'empty_at_tap'):
+        app = fixture(voice_enter_enabled=True)
+        if failure == 'empty_at_tap':
+            feed(app,1,.8)
+            app.transcribe = lambda audio, prev: ''
+        else:
+            app.typist.allowed = failure != 'paste'
+            utter(app, 'previous' if failure == 'paste' else '')
+            app.typist.allowed = True
+            assert app.take.flow.missed
+            utter(app, 'green radish')
+            assert not app.typist.sent
+        result = app._phone_enter()
+        drain(app)
+        assert result.result(.1) and app.typist.sent == ['<Enter>'], failure
+        assert app.recording and app.take.flow.enter is None
+        utter(app, 'next')
+        assert app.typist.sent == ['<Enter>', 'next']
+    print('A manual Enter works after a skipped paste or empty recognition')
+
     app = fixture()
     feed(app,6,1)
     feed(app,0,2)

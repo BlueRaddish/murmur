@@ -123,8 +123,10 @@ audio. A backlog of 30 minutes of unprocessed phone audio cancels the take.
 **Enter** stays beside **Stop**. Tapping it finishes pending words before
 sending one Enter. Pausing alone never sends a key. Keep the same PC field
 focused until the key is confirmed. A window change, held modifier, failed
-paste or a wait over 15 seconds can prevent delivery. Check the destination
-before retrying. A window check cannot distinguish fields in the same window.
+paste during the tap or a wait over 15 seconds can prevent delivery. A new
+tap still presses Enter after an earlier skipped paste or an empty transcription.
+Check the destination before retrying. Murmur cannot distinguish fields in
+the same window.
 When focus moves during recognition, look in History for the skipped text.
 
 Tap **Stop** or press Ctrl+Win to finish the remaining words. Stopping or

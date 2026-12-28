@@ -1425,7 +1425,7 @@ class Murmur:
             recorder.release(end)
             if request and end == request.sample and flow.enter is request:
                 flow.enter = None
-                ok = (not flow.missed and time.monotonic() < request.expires
+                ok = (time.monotonic() < request.expires
                       and self.typist.phone_key(expected=request.target))
                 if ok:
                     flow.last_target = None
