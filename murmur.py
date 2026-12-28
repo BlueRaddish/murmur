@@ -603,6 +603,11 @@ class Take:
         self.base = 0                     # first sample the audio handed to handle() carries
         self.stalled = 0                  # pending size at the last pass that could commit nothing
         self.done = threading.Event()
+        self.wake = threading.Event()
+
+    def deactivate(self):
+        self.active = False
+        self.wake.set()
 
 
 class Murmur:
@@ -830,7 +835,7 @@ class Murmur:
             self.pending += 1
             self._set("busy")
             take, self.take = self.take, None
-            take.active = False
+            take.deactivate()
             take.base = base
         threading.Thread(target=self.handle, args=(audio, take), daemon=True).start()
 
@@ -882,14 +887,14 @@ class Murmur:
         self.recording = self.persistent = False
         self.recorder.stop()
         take, self.take = self.take, None
-        take.active = False
+        take.deactivate()
         log("[discard]")
         self._set("idle")
 
     def _detach_remote_locked(self, discard):
         self.recording = self.persistent = False
         take, self.take = self.take, None
-        take.active = False
+        take.deactivate()
         self._remote_finishing = True
         self.pending += 1
         self._set("busy")
@@ -970,6 +975,7 @@ class Murmur:
                         or self.typist.foreground_is_ours() or self.take.done.is_set()):
                     return False
                 flow.enter = Enter(self.recorder.total, target)
+                self.take.wake.set()
                 return flow.enter.result
             return self.typist.phone_key()
         finally:
@@ -1369,7 +1375,8 @@ class Murmur:
         try:
             while take.active:
                 if self.pending or not self._continuous_pass(take):
-                    time.sleep(.10)
+                    take.wake.wait(.10)
+                    take.wake.clear()
         except Exception as exc:
             # Leave uncommitted audio for normal Stop. Never acknowledge a
             # queued key if its preceding text could not be transcribed.
@@ -1455,7 +1462,7 @@ class Murmur:
             except Exception as e:
                 log(f"  stream: {e}")
                 break
-            time.sleep(0.15)
+            take.wake.wait(0.15)
         take.done.set()
 
     def _stream_pass(self, take: "Take", limit=None) -> int:

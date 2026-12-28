@@ -152,6 +152,7 @@ with patch('continuous_input.voice_spans', spans):
     assert len(app.history) == 2 and len(app.typist.sent) == 2
     feed(app,4,.7)
     result = app._phone_enter()
+    assert app.take.wake.is_set()
     assert app._phone_enter() is False
     feed(app,5,.7)
     drain(app)
@@ -203,6 +204,35 @@ with patch('continuous_input.voice_spans', spans):
         utter(app, 'next')
         assert app.typist.sent == ['<Enter>', 'next']
     print('A manual Enter works after a skipped paste or empty recognition')
+
+    for continuous in (False, True):
+        for action in ("stop", "discard"):
+            app = fixture()
+            app.cfg["phone_enabled"] = False
+            app.on_state = lambda _: None
+            app.recorder.stop = lambda: (app.recorder.snapshot(), 0)
+            take = app.take
+            if not continuous:
+                take.flow = None
+            waiting = threading.Event()
+
+            class WaitProbe(threading.Event):
+                def wait(self, timeout=None):
+                    waiting.set()
+                    return super().wait(10)
+
+            take.wake = WaitProbe()
+            worker = threading.Thread(target=app._stream_loop, args=(take,), daemon=True)
+            worker.start()
+            try:
+                assert waiting.wait(2)
+                getattr(app, action)()
+                assert take.done.wait(2) and not take.active
+            finally:
+                take.active = False
+                take.wake.set()
+                worker.join(2)
+    print("Stop and discard wake both streaming workers without waiting for a poll")
 
     app = fixture()
     feed(app,6,1)
