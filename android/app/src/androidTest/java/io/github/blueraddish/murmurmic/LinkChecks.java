@@ -140,7 +140,11 @@ public class LinkChecks extends Instrumentation {
         service.receiveListening(channel,ack);
         runOnMainSync(()->{
             screen.render();
+            require(screen.settings.getLeft()<screen.history.getLeft() &&
+                    screen.history.getLeft()<screen.devices.getLeft() &&
+                    screen.devices.getLeft()<screen.themeButton.getLeft(),"Unexpected header order");
             require(screen.mode.isChecked(),"Missing PC default in quick switch");
+            require(screen.detail.getText().toString().contains("Voice Enter is off"),"Silent disabled command");
             screen.mode.performClick();
         });
         JSONObject quick=outgoing(channel,bytes).getJSONObject("settings");
@@ -190,6 +194,13 @@ public class LinkChecks extends Instrumentation {
         JSONObject edited=outgoing(channel,bytes).getJSONObject("settings");
         require(edited.getString(Listening.PHRASE).equals("green radish"),"Connected edit did not sync");
         service.receiveListening(channel,ack.put("settings",edited));
+        runOnMainSync(screen::render);
+        require(screen.detail.getText().toString().contains("green radish"),"Missing confirmed phrase");
+        service.openListening(channel,hello,prefs);
+        JSONObject restored=outgoing(channel,bytes).getJSONObject("settings");
+        require(restored.getBoolean(Listening.VOICE) && restored.getBoolean(Listening.CONTINUOUS)
+                && "green radish".equals(restored.getString(Listening.PHRASE)),"Reconnection lost enabled phrase");
+        service.receiveListening(channel,ack.put("settings",restored));
         runOnMainSync(screen::render);
         preview("listening-enabled");
         runOnMainSync(()->{
