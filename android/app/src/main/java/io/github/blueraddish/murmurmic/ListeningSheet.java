@@ -49,7 +49,7 @@ final class ListeningSheet extends Dialog {
         continuous=toggle("Continuous input",profile.continuous);
         note("Pause to paste your words and keep listening.",0);
         voice=toggle("Voice Enter",profile.voice);
-        note("During continuous input, say the phrase on its own between pauses. Enter can send a message.",0);
+        note("Turn on both switches and save. Pause for 1.5 seconds before and after the phrase. Enter can send a message.",0);
 
         TextView label=note("Enter phrase",18);
         label.setTextColor(host.ink);

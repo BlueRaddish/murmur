@@ -108,14 +108,14 @@ public class MainActivity extends Activity {
         name.setAutoSizeTextTypeUniformWithConfiguration(12,compact?16:19,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        history=icon("History",R.drawable.ic_history);
-        history.setOnClickListener(v->startActivity(new Intent(this,HistoryActivity.class)));
-        header.addView(history,dp(48),dp(48));
-        header.addView(new Space(this),gap,1);
         settings=icon("Settings",R.drawable.ic_settings);
         settings.setTooltipText("Listening settings");
         settings.setOnClickListener(v->new ListeningSheet(this).open());
         header.addView(settings,dp(48),dp(48));
+        header.addView(new Space(this),gap,1);
+        history=icon("History",R.drawable.ic_history);
+        history.setOnClickListener(v->startActivity(new Intent(this,HistoryActivity.class)));
+        header.addView(history,dp(48),dp(48));
         header.addView(new Space(this),gap,1);
         devices=icon("Devices",R.drawable.ic_devices);
         devices.setOnClickListener(v->selectComputer());
@@ -433,8 +433,11 @@ public class MainActivity extends Activity {
             if(!live && status.startsWith("Transcribed")) hint="Transcribed on "+computer();
             if(continuous && !busy && !status.startsWith("Select"))
                 hint=live && MicService.enterPending?"Finishing before Enter…":"Pause to paste on your PC.";
-            if(continuous && pc!=null && pc.voice && !busy && !MicService.enterPending)
-                hint="Voice Enter is on. Say “"+pc.phrase+"” on its own.";
+            if(continuous && pc!=null && !busy && !MicService.enterPending && !status.startsWith("Select")) {
+                if(pc.voice) hint="Voice Enter is on. Say “"+pc.phrase+"” between pauses.";
+                else if(!live) hint="Voice Enter is off. Turn it on in Settings.";
+                else hint="Pause to paste. Voice Enter is off.";
+            }
             if(!live && !busy && syncing) hint="Syncing settings…";
             if(!live && !busy && rejected) problem="PC settings unchanged. Open Settings to retry.";
             action=live?(continuous?"Stop":"Stop & transcribe"):"Record";
