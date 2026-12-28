@@ -120,6 +120,12 @@ public class LinkChecks extends Instrumentation {
         }
     }
 
+    private void checkNoHint(MainActivity screen) {
+        require(screen.detail.getVisibility()==View.GONE && screen.detail.length()==0,
+                "Connected hint still occupies space");
+        require(screen.detail.getCompoundDrawablesRelative()[0]==null,"Unexpected status dot");
+    }
+
     private void listeningSettings(MainActivity screen,MicService service,Wire channel,ByteArrayOutputStream bytes) throws Exception {
         SharedPreferences prefs=screen.getPreferences(0);
         prefs.edit().remove("continuous").remove(Listening.VOICE).remove(Listening.PHRASE).apply();
@@ -144,7 +150,7 @@ public class LinkChecks extends Instrumentation {
                     screen.history.getLeft()<screen.devices.getLeft() &&
                     screen.devices.getLeft()<screen.themeButton.getLeft(),"Unexpected header order");
             require(screen.mode.isChecked(),"Missing PC default in quick switch");
-            require(screen.detail.getText().toString().contains("Voice Enter is off"),"Silent disabled command");
+            checkNoHint(screen);
             screen.mode.performClick();
         });
         JSONObject quick=outgoing(channel,bytes).getJSONObject("settings");
@@ -195,7 +201,8 @@ public class LinkChecks extends Instrumentation {
         require(edited.getString(Listening.PHRASE).equals("green radish"),"Connected edit did not sync");
         service.receiveListening(channel,ack.put("settings",edited));
         runOnMainSync(screen::render);
-        require(screen.detail.getText().toString().contains("green radish"),"Missing confirmed phrase");
+        require(service.applied.voice && "green radish".equals(service.applied.phrase),"Lost confirmed phrase");
+        runOnMainSync(()->checkNoHint(screen));
         service.openListening(channel,hello,prefs);
         JSONObject restored=outgoing(channel,bytes).getJSONObject("settings");
         require(restored.getBoolean(Listening.VOICE) && restored.getBoolean(Listening.CONTINUOUS)
@@ -256,6 +263,7 @@ public class LinkChecks extends Instrumentation {
                 screen.render();
                 require(!screen.clock.isShown() && screen.clock.length()==0,"Listening exposed elapsed time");
                 require("Listening".contentEquals(screen.state.getText()),"Missing listening status");
+                checkNoHint(screen);
                 require(screen.mode.isChecked() && !screen.mode.isEnabled() && !screen.settings.isEnabled(),"Settings active during take");
                 require(screen.enter.isEnabled() && screen.enter.isShown(),"Enter missing while listening");
             });
@@ -296,6 +304,7 @@ public class LinkChecks extends Instrumentation {
                 MicService.transcribing=true;
                 screen.render();
                 require(!screen.clock.isShown(),"Continuous stop revealed elapsed time");
+                checkNoHint(screen);
                 MicService.transcribing=false;
                 MicService.recording=false;
                 screen.render();

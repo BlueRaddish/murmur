@@ -429,16 +429,9 @@ public class MainActivity extends Activity {
         int glyph=0;
         if(linked) {
             title=live?(continuous?"Listening":"Recording"):busy?"Transcribing…":"Ready to record";
-            hint=status.startsWith("Select")?status:computer();
-            if(!live && status.startsWith("Transcribed")) hint="Transcribed on "+computer();
-            if(continuous && !busy && !status.startsWith("Select"))
-                hint=live && MicService.enterPending?"Finishing before Enter…":"Pause to paste on your PC.";
-            if(continuous && pc!=null && !busy && !MicService.enterPending && !status.startsWith("Select")) {
-                if(pc.voice) hint="Voice Enter is on. Say “"+pc.phrase+"” between pauses.";
-                else if(!live) hint="Voice Enter is off. Turn it on in Settings.";
-                else hint="Pause to paste. Voice Enter is off.";
-            }
-            if(!live && !busy && syncing) hint="Syncing settings…";
+            hint="";
+            if(problem.isEmpty() && status.startsWith("Select")) problem=status;
+            if(problem.isEmpty() && refused) problem="Focus a PC text field and release modifier keys.";
             if(!live && !busy && rejected) problem="PC settings unchanged. Open Settings to retry.";
             action=live?(continuous?"Stop":"Stop & transcribe"):"Record";
             glyph=live?R.drawable.ic_stop:R.drawable.ic_mic;
@@ -475,7 +468,8 @@ public class MainActivity extends Activity {
         state.setTextSize(timed?18:getResources().getConfiguration().screenWidthDp<340?23:27);
         state.setTextColor(live || busy?tint:ink);
         if(!title.contentEquals(state.getText())) state.setText(title);
-        detail.setText(refused?"Focus a PC text field and release modifier keys.":hint);
+        detail.setText(hint);
+        detail.setVisibility(linked?View.GONE:View.VISIBLE);
         if((mode.getVisibility()==View.VISIBLE)!=supported) {
             mode.setVisibility(supported?View.VISIBLE:View.GONE);
             LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)actions.getLayoutParams();
@@ -489,13 +483,6 @@ public class MainActivity extends Activity {
         enter.setAlpha(!showEnter || enter.isEnabled() || pendingStart && pendingUntil!=0?1f:.45f);
         enter.setImageResource(sent?R.drawable.ic_check:R.drawable.ic_enter);
         enter.setColorFilter(sent?accent:refused?stop:ink);
-        detail.setCompoundDrawablePadding(dp(8));
-        Drawable dot=null;
-        if(linked) {
-            dot=plate(tint,8);
-            dot.setBounds(0,0,dp(8),dp(8));
-        }
-        detail.setCompoundDrawablesRelative(dot,null,null,null);
         error.setText(problem); error.setVisibility(problem.isEmpty()?View.GONE:View.VISIBLE);
         primary.setEnabled(pendingUntil==0 && (live || (!syncing && !rejected)));
         primary.setAlpha(primary.isEnabled() || pendingUntil!=0?1f:.55f);
