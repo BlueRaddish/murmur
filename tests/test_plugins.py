@@ -66,8 +66,9 @@ class FakeRecorder:
     def samples(self):
         return np.zeros(32, dtype=np.float32)
 
-    def snapshot(self, start=0):
-        return np.zeros(max(0, self.total - start), dtype=np.float32)
+    def snapshot(self, start=0, end=None):
+        limit = self.total if end is None else min(self.total, end)
+        return np.zeros(max(0, limit - start), dtype=np.float32)
 
     def release(self, upto):
         self.calls.append(("release", upto))

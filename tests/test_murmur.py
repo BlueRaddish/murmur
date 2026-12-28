@@ -30,7 +30,7 @@ class FakeRec:
     def __init__(self): self.calls = []; self.level = 0.0
     def start(self): self.calls.append("start")
     def stop(self): self.calls.append("stop"); return np.zeros(0, dtype=np.float32), 0
-    def snapshot(self, start=0): return np.zeros(0, dtype=np.float32)
+    def snapshot(self, start=0, end=None): return np.zeros(0, dtype=np.float32)
     def release(self, upto): self.calls.append(("release", upto))
     total = property(lambda self: len(self.snapshot()))
 
@@ -179,24 +179,24 @@ class FakeModel:
         if n >= 6: return iter([Seg(" first sentence.", 2.0), Seg(" second one.", 4.0), Seg(" third partial", n, start=4.4)]), None
         return iter([Seg(" the tail.", n)]), None
 m = fresh(); m.model = FakeModel(); m.vocab = "tmux"; m.language = "en"
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 7, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 7, dtype=np.float32)[start:end]
 take = murmur.Take()
 assert m._stream_pass(take) == 7 * 16000 and take.parts == ["first sentence. second one."]
 assert take.committed == int(4.4 * 16000)   # start of the last (uncommitted) segment, not the end of the committed one
 assert m.model.calls[-1] == (7 * 16000, "tmux.")
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 5, dtype=np.float32)[start:]   # only 1 s new since commit: wait
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 5, dtype=np.float32)[start:end]   # only 1 s new since commit: wait
 assert m._stream_pass(take) == 0
 # a pass that finishes after the recording stopped uses the same boundary rule (never mid-word)
 take2 = murmur.Take()
 _t = m.model.transcribe
 def stop_midway(audio, **kw): take2.active = False; return _t(audio, **kw)
 m.model.transcribe = stop_midway
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 7, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 7, dtype=np.float32)[start:end]
 assert m._stream_pass(take2) == 7 * 16000 and take2.committed == int(4.4 * 16000) and take2.parts == ["first sentence. second one."]
 m.model.transcribe = _t
 # a segment end past the buffer cannot push committed past the audio
 take3 = murmur.Take(); m.model.transcribe = lambda audio, **kw: (iter([Seg(" a", 1.0), Seg(" b", 99.0, start=99.0)]), None)
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 7, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 7, dtype=np.float32)[start:end]
 m._stream_pass(take3); assert take3.committed == 7 * 16000
 # no result for the window: advance, keeping the last 1.5 s (a word Whisper refused may be starting)
 take4 = murmur.Take(); m.model.transcribe = lambda audio, **kw: (iter([]), None)
@@ -208,19 +208,19 @@ assert m._stream_pass(take4b) == 7 * 16000 and take4b.committed == 0 and take4b.
 take5 = murmur.Take(); m.model.transcribe = lambda audio, **kw: (iter([Seg(" run on", 6.5, start=0.2)]), None)
 assert m._stream_pass(take5) == 7 * 16000 and take5.committed == 0 and take5.parts == []
 # a stalled (single-segment) window may grow to STREAM_MAX (Whisper's 30 s); full and still one segment -> committed whole
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 40, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 40, dtype=np.float32)[start:end]
 seen = []; m.model.transcribe = lambda audio, **kw: (seen.append(len(audio)), (iter([Seg(" run on", 29.5, start=0.2)]), None))[1]
 assert take5.stalled and m._stream_pass(take5) == 30 * 16000 and seen == [30 * 16000] and take5.committed == 30 * 16000 and take5.parts == ["run on"]
 # an ordinary window is capped at STREAM_CAP even when more audio is pending
 seen = []; m.model.transcribe = lambda audio, **kw: (seen.append(len(audio)), (iter([Seg(" a.", 2.0), Seg(" b", 19.0, start=3.0)]), None))[1]
 take5b = murmur.Take(); assert m._stream_pass(take5b) == 20 * 16000 and seen == [20 * 16000] and take5b.committed == 3 * 16000
 # one segment below the cap: stalled until STREAM_GROW more audio has arrived
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 7, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 7, dtype=np.float32)[start:end]
 m.model.transcribe = lambda audio, **kw: (iter([Seg(" run on", 6.5, start=0.2)]), None)
 take11 = murmur.Take(); assert m._stream_pass(take11) == 7 * 16000 and take11.stalled == 7 * 16000
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 8, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 8, dtype=np.float32)[start:end]
 assert m._stream_pass(take11) == 0                     # only 1 s more: no retry yet
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 10, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 10, dtype=np.float32)[start:end]
 assert m._stream_pass(take11) == 10 * 16000            # 3 s more: retried
 m.model.transcribe = _t
 # the recorder releases audio the streaming loop has committed, and what is left still lines up:
@@ -234,6 +234,10 @@ rec.release(35000)                        # whole chunks only: 21 chunks = 33600
 assert rec.dropped == 33600 and len(rec._chunks) == 29
 assert rec.snapshot(35000)[0] == 35000, "audio kept must still be addressed by absolute index"
 assert rec.snapshot(0)[0] == 33600, "a start below what is held begins at the oldest sample kept"
+for start in (0, 33599, 33600, 33601, 35000, 75200, 79999, 80000):
+    for end in (0, 33600, 33601, 35000, 75200, 79999, 80000, 81000):
+        expected = np.arange(max(start, rec.dropped), min(end, rec.total), dtype=np.float32)
+        assert np.array_equal(rec.snapshot(start, end), expected), (start, end)
 class FakeStream:
     def stop(self): pass
     def close(self): pass
@@ -251,19 +255,19 @@ rec2.release(0); assert rec2.dropped == 0 and len(rec2._chunks) == 10
 rec2.release(1599); assert rec2.dropped == 0, "a chunk is only dropped once it is entirely committed"
 rec2.start = lambda: None                 # start() would reopen a device; only the reset matters here
 # a released take being transcribed takes precedence over background passes
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 7, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 7, dtype=np.float32)[start:end]
 m.pending = 1; assert m._stream_pass(murmur.Take()) == 0; m.pending = 0
 # prompt style: the vocab list is closed with a period; the context is passed exactly as committed
 # (a bare word means mid-sentence: the next window must continue it, not start a new one)
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 7, dtype=np.float32)[start:]; m.model.transcribe = _t
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 7, dtype=np.float32)[start:end]; m.model.transcribe = _t
 for prev, tail in (("hello there", "tmux. hello there"), ("disabled,", "tmux. disabled,"), ("done.", "tmux. done."), ("", "tmux.")):
     m._segments(np.zeros(16000, dtype=np.float32), prev); assert m.model.calls[-1][1].endswith(tail), (prev, m.model.calls[-1][1])
 # beam size comes from config (beam 5 by default)
-orig = m.model; m.model = FakeModel(); m.recorder.snapshot = lambda start=0: np.zeros(16000 * 7, dtype=np.float32)[start:]
+orig = m.model; m.model = FakeModel(); m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 7, dtype=np.float32)[start:end]
 m._stream_pass(murmur.Take()); assert m.model.beams[-1] == 5 and m.model.temps[-1] == 0.0   # beam 5, no retry ladder
 m.cfg["beam_size"] = 1; m._stream_pass(murmur.Take()); assert m.model.beams[-1] == 1; del m.cfg["beam_size"]
 m.model = orig; m.model.transcribe = _t
-m.recorder.snapshot = lambda start=0: np.zeros(16000 * 5, dtype=np.float32)[start:]
+m.recorder.snapshot = lambda start=0, end=None: np.zeros(16000 * 5, dtype=np.float32)[start:end]
 take.active = False; take.done.set()
 out = []; m.typist = type("T", (), {"type": lambda self, t: out.append(t)})(); m.on_text = lambda t: None
 m.pending = 1; murmur.Murmur.handle(m, np.zeros(16000 * 7, dtype=np.float32), take)

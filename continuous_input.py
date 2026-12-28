@@ -72,7 +72,7 @@ class Passages:
             return None
         start = max(committed, self.scanned - self.rate)
         end = min(limit, self.scanned + 4 * self.rate)
-        audio = recorder.snapshot(start)[:end-start]
+        audio = recorder.snapshot(start, end)
         pause = int(1.5 * self.rate)
         last = self.voice_end
         for span in voice_spans(audio):

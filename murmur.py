@@ -393,13 +393,24 @@ class Recorder:
         audio = np.concatenate(out[::-1])
         return audio[len(audio) - need:]
 
-    def snapshot(self, start: int = 0) -> np.ndarray:
-        """Audio from sample `start` on (or from the oldest sample still held, if that is later).
-        Only the chunks past `start` are copied, so a streaming pass on a long take costs its
-        window, not the whole take."""
+    def snapshot(self, start: int = 0, end: int | None = None) -> np.ndarray:
+        """Copy the retained samples in [start, end), using absolute sample indices."""
         with self._lock:
-            chunks, total, start = list(self._chunks), self.total, max(start, self.dropped)
-        return self._join(chunks, total - start)
+            chunks, total, offset = self._chunks.copy(), self.total, self.dropped
+        start = max(start, offset)
+        if end is None or end >= total:
+            return self._join(chunks, total - start)
+        if end <= start:
+            return np.empty(0, dtype=np.float32)
+        window = []
+        for chunk in chunks:
+            following = offset + len(chunk)
+            if following > start:
+                window.append(chunk[max(0, start - offset):end - offset])
+            if following >= end:
+                break
+            offset = following
+        return np.concatenate(window)
 
     def release(self, upto: int) -> None:
         """Drop audio that has been transcribed and committed: nothing ever reads below the
@@ -1417,7 +1428,7 @@ class Murmur:
         deadline = time.monotonic() + 15 - (recorder.total - end) / SAMPLE_RATE
         text = ""
         if voiced or take.parts:
-            audio = recorder.snapshot(take.committed)[:end - take.committed]
+            audio = recorder.snapshot(take.committed, end)
             with self.lock:
                 if not take.active:
                     return False
@@ -1488,7 +1499,8 @@ class Murmur:
         if self.pending or n < SAMPLE_RATE * self.STREAM_MIN or n < take.stalled + SAMPLE_RATE * self.STREAM_GROW:
             return 0
         cap = self.STREAM_MAX if take.stalled else self.STREAM_CAP
-        audio = self.recorder.snapshot(take.committed)[:min(n, int(SAMPLE_RATE * cap))]
+        end = take.committed + min(n, int(SAMPLE_RATE * cap))
+        audio = self.recorder.snapshot(take.committed, end)
         n = len(audio)
         with self.lock:
             if not take.active:
