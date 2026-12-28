@@ -234,6 +234,45 @@ with patch('continuous_input.voice_spans', spans):
                 worker.join(2)
     print("Stop and discard wake both streaming workers without waiting for a poll")
 
+    class Stream:
+        def __init__(self, fault=None):
+            self.fault = fault
+            self.closed = False
+
+        def stop(self):
+            if self.fault == "stop":
+                raise OSError("lost stream")
+
+        def close(self):
+            self.closed = True
+            if self.fault == "close":
+                raise OSError("failed close")
+
+    for fault in ("stop", "close"):
+        for action in ("stop", "discard"):
+            app = fixture()
+            app.cfg["phone_enabled"] = False
+            app.on_state = lambda _: None
+            take = app.take
+            app.recorder._stream = stream = Stream(fault)
+            feed(app, 1, .1)
+            worker = threading.Thread(target=app._stream_loop, args=(take,), daemon=True)
+            worker.start()
+            getattr(app, action)()
+            worker.join(2)
+            assert take.done.is_set() and not take.active and app.take is None
+            assert stream.closed and app.recorder._stream is None
+            assert not app.recording and not app.pending and app.state == "idle"
+            assert not app.recorder._chunks and not app.recorder.samples().any()
+            assert not app.history and not app.typist.sent
+            app.recorder.start = lambda: None
+            app.recorder._stream = Stream()
+            app.start(False)
+            assert app.recording
+            app.discard()
+            assert not app.recording and app.state == "idle"
+    print("Stream shutdown failures retire the take and allow a fresh start")
+
     app = fixture()
     feed(app,6,1)
     feed(app,0,2)

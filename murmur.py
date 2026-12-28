@@ -458,20 +458,27 @@ class Recorder:
         lock: a streaming pass still in flight may release more audio immediately afterwards, and
         a base taken separately from the audio would slice the tail at the wrong place."""
         try:
-            self._stream.stop()
-        finally:
             try:
-                self._stream.close()
+                self._stream.stop()
             finally:
-                lease = getattr(self, "_lease", None)
-                if lease is not None:
-                    lease.release()
-                    self._lease = None
+                self._stream.close()
+        finally:
+            self._stream = None
+            chunks, total, base = self._finish_capture()
+        return self._join(chunks, total - base), base
+
+    def _finish_capture(self):
+        lease = getattr(self, "_lease", None)
+        if lease is not None:
+            lease.release()
+            self._lease = None
         self.level = 0.0
         self.recent = np.zeros_like(self.recent)
         with self._lock:
-            chunks, total, base = list(self._chunks), self.total, self.dropped
-        return self._join(chunks, total - base), base
+            chunks, base = self._chunks, self.dropped
+            self._chunks = []
+            self.dropped = self.total
+            return chunks, self.total, base
 
 
 class PhoneRecorder(Recorder):
@@ -500,16 +507,9 @@ class PhoneRecorder(Recorder):
     def stop(self):
         try:
             self.companion.finish()
-            with self._lock:
-                chunks, total, base = list(self._chunks), self.total, self.dropped
-            return self._join(chunks, total-base), base
         finally:
-            self.level = 0.0
-            self.recent = np.zeros_like(self.recent)
-            lease = getattr(self, "_lease", None)
-            if lease is not None:
-                lease.release()
-                self._lease = None
+            chunks, total, base = self._finish_capture()
+        return self._join(chunks, total - base), base
 
 
 class Typist:
@@ -830,14 +830,25 @@ class Murmur:
             if getattr(self.recorder, "async_stop", False):
                 self._detach_remote_locked(discard=False)
                 return
-            self.recording = self.persistent = False
-            audio, base = self.recorder.stop()
+            stopped = self._stop_local_locked()
+            if stopped is None:
+                return
+            audio, take = stopped
             self.pending += 1
             self._set("busy")
-            take, self.take = self.take, None
-            take.deactivate()
-            take.base = base
         threading.Thread(target=self.handle, args=(audio, take), daemon=True).start()
+
+    def _stop_local_locked(self):
+        self.recording = self.persistent = False
+        take, self.take = self.take, None
+        take.deactivate()
+        try:
+            audio, take.base = self.recorder.stop()
+        except Exception as exc:
+            log(f"recording cancelled: {exc}")
+            self._set("busy" if self.pending else "idle")
+            return None
+        return audio, take
 
     def start_reply(self, deliver):
         """Reserve an idle recorder. Never upgrade or reroute someone else's take."""
@@ -884,10 +895,8 @@ class Murmur:
         if getattr(self.recorder, "async_stop", False):
             self._detach_remote_locked(discard=True)
             return
-        self.recording = self.persistent = False
-        self.recorder.stop()
-        take, self.take = self.take, None
-        take.deactivate()
+        if self._stop_local_locked() is None:
+            return
         log("[discard]")
         self._set("idle")
 
@@ -906,8 +915,6 @@ class Murmur:
             audio, base = self.recorder.stop()
             take.base = base
             take.done.wait()  # an old streaming pass must not trim the next phone take
-            with self.recorder._lock:
-                self.recorder._chunks = []
             with self.ctl:
                 self._remote_finishing = False
             if not discard:

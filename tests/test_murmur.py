@@ -239,6 +239,7 @@ class FakeStream:
     def close(self): pass
 rec._stream = FakeStream()
 audio, base = rec.stop()
+assert not rec._chunks and rec.dropped == rec.total and not len(rec.snapshot())
 assert base == 33600 and audio[0] == 33600 and len(audio) == 80000 - 33600
 committed = 40000                         # what handle() slices with
 assert audio[committed - base] == committed, "the tail handle() transcribes must start at `committed`"

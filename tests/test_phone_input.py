@@ -371,9 +371,10 @@ try:
     assert len(app.audio_seen)==2 and np.array_equal(app.audio_seen[-1],expected),'Stale session audio leaked'
     app.start(True); app.discard(); eventually(lambda:app.pending==0)
     assert len(app.texts)==2,'Discard finalized a transcript'
-    app.start(True); peer.close()
+    app.start(True); eventually(lambda:app.recorder.total==500); peer.close()
     eventually(lambda:not app.recording and app.pending==0)
     assert not bridge.connected and len(app.texts)==2
+    assert not app.recorder._chunks and app.recorder.dropped == app.recorder.total
     assert getattr(app.recorder,'_lease',None) is None,'Disconnect retained capture lease'
     assert keys==['enter']*2, 'Unexpected automatic or delayed Enter'
     assert not peer.errors,peer.errors
