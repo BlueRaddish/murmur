@@ -18,7 +18,7 @@ import java.util.*;
 public class MainActivity extends Activity {
     final Handler handler = new Handler(Looper.getMainLooper());
     final ArrayList<BluetoothDevice> computers = new ArrayList<>();
-    TextView state, detail, error, clock, name;
+    TextView state, detail, error, clock;
     ScrollView scroll;
     ImageView mark;
     RecorderTheme theme;
@@ -96,18 +96,12 @@ public class MainActivity extends Activity {
         LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(margin,dp(10),margin,0);
         mark=new ImageView(this); mark.setImageResource(R.drawable.murmur_mark);
+        mark.setContentDescription(getString(R.string.app_name));
         int width=getResources().getConfiguration().screenWidthDp;
         int gap=dp(width<380?4:8);
         int logo=dp(width<380?26:32);
         header.addView(mark,logo,logo);
-        String variant=BuildConfig.LAB?"Lab":"Mic";
-        name=label(width<370?variant:"Murmur "+variant,compact?16:19,ink,true);
-        name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); name.setPadding(dp(6),0,dp(6),0);
-        name.setLetterSpacing(-.025f);
-        name.setSingleLine(true);
-        name.setAutoSizeTextTypeUniformWithConfiguration(12,compact?16:19,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1));
         settings=icon("Settings",R.drawable.ic_settings);
         settings.setTooltipText("Listening settings");
         settings.setOnClickListener(v->new ListeningSheet(this).open());
@@ -221,7 +215,6 @@ public class MainActivity extends Activity {
         theme.systemBars(this);
         scroll.setBackgroundColor(theme.canvas);
         mark.setColorFilter(accent);
-        name.setTextColor(ink);
         clock.setTextColor(ink);
         detail.setTextColor(muted);
         error.setTextColor(stop);

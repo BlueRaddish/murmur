@@ -146,7 +146,14 @@ public class LinkChecks extends Instrumentation {
         service.receiveListening(channel,ack);
         runOnMainSync(()->{
             screen.render();
-            require(screen.settings.getLeft()<screen.history.getLeft() &&
+            android.view.ViewGroup header=(android.view.ViewGroup)screen.mark.getParent();
+            require(screen.mark.getDrawable()!=null && screen.getString(R.string.app_name)
+                    .contentEquals(screen.mark.getContentDescription()),"Missing accessible logo");
+            for(int i=0;i<header.getChildCount();i++)
+                require(!(header.getChildAt(i) instanceof android.widget.TextView),"Unexpected header label");
+            require(screen.mark.getRight()<=screen.settings.getLeft() &&
+                    screen.themeButton.getRight()<=header.getWidth() &&
+                    screen.settings.getLeft()<screen.history.getLeft() &&
                     screen.history.getLeft()<screen.devices.getLeft() &&
                     screen.devices.getLeft()<screen.themeButton.getLeft(),"Unexpected header order");
             require(screen.mode.isChecked(),"Missing PC default in quick switch");
