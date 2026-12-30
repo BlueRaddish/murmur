@@ -7,7 +7,6 @@ import android.content.pm.ServiceInfo;
 import android.media.*;
 import android.os.*;
 import org.json.JSONObject;
-import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -323,7 +322,7 @@ public class MicService extends Service {
             channel.command("started","id",id); update("Recording — tap Stop when finished");
             VoiceBands meter=new VoiceBands();
             short[] samples=new short[VoiceBands.SIZE];
-            UUID token=UUID.fromString(id);
+            Wire.Pcm packet=new Wire.Pcm(UUID.fromString(id),samples.length);
             long total=0;
             while(recording && wire==channel && id.equals(takeId)) {
                 int read=recorder.read(samples,0,samples.length,AudioRecord.READ_BLOCKING);
@@ -337,11 +336,7 @@ public class MicService extends Service {
                     wake.acquire(31*60*1000L);
                     renewAt=SystemClock.elapsedRealtime()+30*60*1000L;
                 }
-                ByteBuffer packet=ByteBuffer.allocate(16+read*2).order(ByteOrder.BIG_ENDIAN);
-                packet.putLong(token.getMostSignificantBits()).putLong(token.getLeastSignificantBits());
-                packet.order(ByteOrder.LITTLE_ENDIAN);
-                packet.asShortBuffer().put(samples,0,read);
-                channel.send(Wire.PCM,packet.array());
+                channel.audio(packet,samples,read);
                 spectrum=meter.measure(samples,read);
             }
         } catch(Exception error) {

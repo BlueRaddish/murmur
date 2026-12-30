@@ -326,11 +326,48 @@ public class LinkChecks extends Instrumentation {
         }
     }
 
+    private void verifyPcm() throws IOException {
+        class Sink extends ByteArrayOutputStream {
+            int writes;
+            @Override public void write(byte[] data,int offset,int length) {
+                writes++;
+                super.write(data,offset,length);
+            }
+        }
+        Sink sink=new Sink();
+        Wire wire=new Wire(null,sink);
+        UUID id=UUID.randomUUID();
+        short[] samples=new short[VoiceBands.SIZE];
+        Wire.Pcm packet=new Wire.Pcm(id,samples.length);
+        for(int n=samples.length;n>0;n--) {
+            for(int i=0;i<n;i++) samples[i]=(short)(n-127*i);
+            sink.reset();
+            wire.audio(packet,samples,n);
+            DataInputStream in=new DataInputStream(new ByteArrayInputStream(sink.toByteArray()));
+            require(in.readInt()==17+2*n && in.readUnsignedByte()==Wire.PCM,"Bad audio header");
+            require(in.readLong()==id.getMostSignificantBits() && in.readLong()==id.getLeastSignificantBits(),
+                    "Wrong audio session");
+            for(int i=0;i<n;i++)
+                require(Short.reverseBytes(in.readShort())==samples[i],"Changed microphone sample");
+            require(in.read()==-1,"Stale audio tail");
+        }
+        require(sink.writes==samples.length,"Expected one write per audio frame");
+        for(int n:new int[]{0,-1,samples.length+1}) {
+            try {
+                wire.audio(packet,samples,n);
+                throw new AssertionError("Invalid audio size accepted");
+            } catch(IOException expected) {}
+        }
+        require(sink.writes==samples.length,"Invalid audio reached the stream");
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         Context context=getTargetContext();
         try {
             require(Build.FINGERPRINT.startsWith("google/sdk_gphone") || Build.PRODUCT.startsWith("sdk_gphone"),"This check is restricted to the owned emulator");
+            verifyPcm();
+            result.putInt("verified_pcm_lengths",VoiceBands.SIZE);
             MainActivity screen=(MainActivity)startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             if(controlsOnly) {
                 ByteArrayOutputStream controlFrames=new ByteArrayOutputStream();
